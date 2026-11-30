@@ -1,6 +1,16 @@
-# MakemitAGA Active Ragdoll Lab 0.4.183 - Right Stance Re-entry
-# 保存后执行：arl_profile_reload
-# 两臂沿用 181 B 骨盆、双髋与左脚设置。右脚无载荷预接触首拍上限 A +25 mm、B +35 mm，第二拍均为 +1 至 +25 mm。本轮测 A，记录右脚正式释放后 STANCE 内重新获得支撑的逐拍高度与对侧接触。revision=V041830_RIGHT_STANCE_REENTRY_20261124。正式流程见 arl_help。
+# MakemitAGA Active Ragdoll Lab 0.4.244 - Right sole zero-crossing precontact
+# 保存后执行 arl_profile_reload。
+# rightFloorDwell 只读比较右脚匀速落地。同一自由段首个合格信号决定两拍鞋姿准备的找平份额，提前预警取 6/8，下一拍直接越线取 5/8。
+# rightFreeCrossing 在自由右鞋首次预报越过 −2 mm 时采集同拍膝踝、鞋质心和地板身份，跟到真实接入与承重。
+# rightReturnHandoff=READ_ONLY。停机后按准备后的姿态和速度复算普通牵引、追加量与旧右鞋控制，核对同拍写入回执及相邻端点。
+# 本轮 A、B 各测一次。右脚匀速自由段首次按已发命令预报过零，A 记录、B 开启限时零摩擦无载预接触。左脚转身预警连续确认且已有五拍真实承重时，两臂均对上下两级自重传递同步减半，最多六拍。leftTurnLoadPrefix 在前八个真实承重拍内比较两个制动起点，预报跨度为六拍。rightPreLatch 对匀速摆动末端的竖向准备做同状态回放，并核对条件接入后紧接的两拍承重几何。rightMissPreparation 按每段独立强支撑对齐匀速漏接、鞋高与地板身份。
+# rightShoeH2Continuation 在前一拍已修正右鞋、本拍首次取得 1/2 且预计下一拍超过 +2 mm 时，两臂均可修正一次世界 Y 牵引。两臂均核对实际 2/2、完整载荷与同拍地面冲量。
+# rightShoePoseLead 在目标鞋姿接近普通入口、实体鞋底仍过低时比较原踝部预算的两拍准备，并检查条件接入后的逐拍承重几何。rightChainHeight 逐拍核对右鞋目标与动画鞋底的高度差，并沿同拍骨盆、髋、膝和踝追溯。rightFallingPrep 比较自由鞋连续两拍预报下降时的提前准备，rightFreeHeight 在匀速深穿附近对齐小腿踝点、鞋质心与牵引。rightStrongApproach 对右脚首次强 Approach 的两拍 4/8 和 5/8 准备做只读回放。rightPostPrecontact 在右脚预接触退出和正式释放后，逐拍核对源足速度、鞋姿与原踝部牵引，另查下一实际载荷。rightShoePoseBudget 从同一预报比较原踝部预算的九档分配并跟到身份保持。rightShoeComHeight 回溯鞋质心下沉。rightIssuedShoe 核对释放后每个连续自由步，rightShoePoseSequence 从已发命令首次预报越线的合格拍回放限四拍的鞋姿准备。rightReleaseQualification 追踪限四拍的鞋高修正至真实身份保持与普通入口，另核对鞋姿力矩预算。rightReleaseDescent 逐拍核对原生鞋底预测、小腿踝点移动、鞋踝相对位移与最低角转动。rightReleaseHeight 比较右脚释放后 0%、50%、100% 的附加竖向目标速度，记录首次强支撑和原生决定。leftBrakeTravel 在制动与普通命令的端点分别核对小腿和鞋的位移。两臂使用 205 B 左膝控制。两臂继承 232 B 的右鞋控制，包括直接预接触交接后的 (0.50, 0.90] mm 原有修正。
+# 两臂均在任一侧控制器继续运行前读取上一物理步的右脚端点。revision=V042440_RIGHT_ZERO_CROSSING_20261130。
+# rightShinLanding 在右脚匀速强 Approach 起点核对膝、踝各自的实发三轴牵引、随后两拍的承重几何及原有承重对照。
+# rightLandingSpeed 按同拍实发命令比较右鞋质心提前一、两拍减速，核对三维踝距、普通入口和随后两拍承重几何。实际冲量取同一正式窗口。
+# rightApproachAnkle 在真实预接触超时后的自由段只检查由弱变强的匀速 Approach。若当前鞋底尚浅且原踝命令将使下一拍越过 −2 mm，A 和 B 均最多选用一拍 5/8 找平请求。后续使用原有反馈。真实承重按本次普通接入的载荷与地板冲量核对。
+# rightLandingCoordination 在匀速落脚处对照前一、两拍的小腿踝高与鞋姿，实测载荷按同窗结算。源旋转证据随落脚和深度锁存分别保存。
 # 本文件只保留仍由活动运行时消费的配置；历史实验参数与 A/B 细节请查长期版本记录或旧版本 ZIP。
 
 # --- 目标与 Two-Body 几何 ---

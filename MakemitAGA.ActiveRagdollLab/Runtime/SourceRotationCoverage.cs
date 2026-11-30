@@ -4,8 +4,8 @@ using UnityEngine;
 
 namespace MakemitAGA.ActiveRagdollLab.Runtime
 {
-    // Run-length evidence on the raw Render clock. A range [a,b] classifies the
-    // increments ending at a..b. A missing range is unknown, including overflow.
+    // The first 256 raw Render spans are a bounded run archive. Each landing also
+    // freezes its own evidence while the current Render sequence is still verifiable.
     internal sealed class SourceRotationCoverage
     {
         internal enum Kind { Unknown, Continuous, Jump }
@@ -20,8 +20,41 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
         internal const int Capacity = 256;
         internal const float HistorySeconds = .25f;
         internal const float TrendResidualFraction = .5f;
-        private float _knownSince, _lastJump, _threshold;
-        private Kind _window;
+        internal enum Proof { Unavailable, ClockMismatch, SourceAge, UnclassifiedIncrement, Warmup, Covered }
+        internal struct Witness
+        {
+            internal Kind Grade;
+            internal Proof Evidence;
+            internal bool ArchiveFull;
+            internal int Epoch, First, Last, JumpAt;
+            internal float StartTime, LastTime, MaxDt, Threshold, Age;
+            internal float JumpTime, JumpAngle, JumpDt, JumpPreviousDt, JumpResidual;
+            // Disjoint continuous votes AFTER the most recent jump or break.
+            internal int BelowAngle, WithinSpeed, FollowsTrend;
+            internal float MaxLowAngle, MaxLowSpeed, MaxSmoothResidual;
+            internal Vector3 JumpAxis;
+
+            internal void Append(StringBuilder b, string label)
+            {
+                b.Append('/').Append(label).Append('=').Append(Evidence);
+                if (Last==0) return;
+                b.Append('|').Append(Epoch).Append('|').Append(First).Append('|').Append(Last)
+                    .Append('|').Append(Number(StartTime)).Append('|').Append(Number(LastTime)).Append('|').Append(Number(MaxDt))
+                    .Append('|').Append(Number(Age)).Append('|').Append(Number(Threshold)).Append('|').Append(ArchiveFull);
+                b.Append('/').Append(label).Append("Tail=").Append(BelowAngle).Append('|').Append(Number(MaxLowAngle))
+                    .Append('|').Append(WithinSpeed).Append('|').Append(Number(MaxLowSpeed))
+                    .Append('|').Append(FollowsTrend).Append('|').Append(Number(MaxSmoothResidual));
+                if (JumpAt==0) return;
+                b.Append("/").Append(label).Append("LastJump=").Append(JumpAt).Append('|').Append(Number(JumpTime))
+                    .Append('|').Append(Number(JumpAngle)).Append('|').Append(Number(JumpDt)).Append('|').Append(Number(JumpPreviousDt)).Append('|').Append(Number(JumpResidual))
+                    .Append('|').Append(Number(JumpAxis.x)).Append('|').Append(Number(JumpAxis.y)).Append('|').Append(Number(JumpAxis.z));
+            }
+        }
+
+        // [First,Last] is the entire uninterrupted source run, sometimes longer than
+        // 250 ms. Every increment AFTER First through Last was checked at this threshold.
+        private Witness _live;
+        private float _threshold;
         private readonly Span[] _spans = new Span[Capacity];
         private SourceStepContext _previous;
         private Quaternion _rotation, _olderRotation;
@@ -35,7 +68,7 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
         {
             _previous=default; _hasPose=_full=_break=_hasIncrement=false; _smoothOverBudget=0;
             _used=_omitted=_continuous=_jump=_unknown=0;
-            _window=Kind.Unknown; _lastJump=float.NegativeInfinity; _threshold=float.NaN;
+            _live=default; _threshold=float.NaN;
         }
 
         internal void Observe(in SourceStepContext sample, Quaternion pose, float threshold)
@@ -45,16 +78,16 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             float dt=sample.Time-_previous.Time;
             var kind=Kind.Unknown;
             float angle=0f, residual=0f;
-            bool measured=false;
+            bool measured=false, exceedsSpeed=false;
             if (valid && _hasPose && sample.Epoch==_previous.Epoch && sample.Sequence==_previous.Sequence+1 &&
-                dt>=.001f && dt<=.0501f && sample.Dt>=.001f && sample.Dt<=.0501f &&
+                SourceStepContext.MeasuredMotionInterval(dt) && SourceStepContext.MeasuredMotionInterval(sample.Dt) &&
                 float.IsFinite(threshold) && threshold>0f && threshold<=180f)
             {
                 angle=Quaternion.Angle(_rotation,pose);
                 if (float.IsFinite(angle))
                 {
                     measured = true;
-                    bool exceedsSpeed = angle * Mathf.Deg2Rad > Physics.PelvisAngularReferencePlanner.MaxW * dt;
+                    exceedsSpeed = angle * Mathf.Deg2Rad > Physics.PelvisAngularReferencePlanner.MaxW * dt;
                     if (angle < threshold || !exceedsSpeed) kind = Kind.Continuous;
                     else if (_hasIncrement)
                     {
@@ -79,13 +112,29 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
                 }
             }
             if (kind==Kind.Unknown || threshold!=_threshold)
+                _live=new Witness { Epoch=sample.Epoch, First=sample.Sequence, StartTime=sample.Time, Threshold=threshold };
+            else
             {
-                _knownSince=sample.Time;
-                _lastJump=float.NegativeInfinity;
+                _live.MaxDt=Mathf.Max(_live.MaxDt,Mathf.Max(dt,sample.Dt));
+                if (kind==Kind.Continuous)
+                {
+                    if (angle<threshold) { _live.BelowAngle++; _live.MaxLowAngle=Mathf.Max(_live.MaxLowAngle,angle); }
+                    else if (!exceedsSpeed) { _live.WithinSpeed++; _live.MaxLowSpeed=Mathf.Max(_live.MaxLowSpeed,angle*Mathf.Deg2Rad/dt); }
+                    else { _live.FollowsTrend++; _live.MaxSmoothResidual=Mathf.Max(_live.MaxSmoothResidual,residual); }
+                }
             }
-            if (kind==Kind.Jump) _lastJump=sample.Time;
-            _window=kind==Kind.Unknown || sample.Time-_knownSince < HistorySeconds ? Kind.Unknown :
-                sample.Time-_lastJump <= HistorySeconds ? Kind.Jump : Kind.Continuous;
+            _live.Last=sample.Sequence;
+            _live.LastTime=sample.Time;
+            if (kind==Kind.Jump)
+            {
+                _live.JumpAt=sample.Sequence; _live.JumpTime=sample.Time; _live.JumpAngle=angle;
+                _live.JumpDt=dt; _live.JumpPreviousDt=_previousDt; _live.JumpResidual=residual;
+                _live.BelowAngle=_live.WithinSpeed=_live.FollowsTrend=0;
+                _live.MaxLowAngle=_live.MaxLowSpeed=_live.MaxSmoothResidual=0f;
+                _live.JumpAxis=ShortArcVector(pose*Quaternion.Inverse(_rotation)).normalized;
+            }
+            _live.Evidence=kind==Kind.Unknown ? Proof.UnclassifiedIncrement :
+                sample.Time-_live.StartTime<HistorySeconds ? Proof.Warmup : Proof.Covered;
             _hasIncrement=measured; _previousDt=dt; _olderRotation=_rotation;
             _previous=sample; _rotation=pose; _hasPose=valid; _threshold=threshold;
             if (kind==Kind.Jump) _jump++;
@@ -104,26 +153,24 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             }
             if (_full || _used==Capacity) { _omitted++; _full=true; return; }
             _break=false;
-            Vector3 jumpAxis = Vector3.zero;
-            if (kind == Kind.Jump)
-            {
-                var increment = pose * Quaternion.Inverse(_olderRotation);
-                jumpAxis = ShortArcVector(increment).normalized;
-            }
             _spans[_used++]=new Span { Epoch=sample.Epoch, First=sample.Sequence, Last=sample.Sequence, Kind=kind,
-                Threshold=threshold, Peak=angle, PeakAt=sample.Sequence, PeakDt=dt, PeakResidual=residual, Time=sample.Time, Axis=jumpAxis };
+                Threshold=threshold, Peak=angle, PeakAt=sample.Sequence, PeakDt=dt, PeakResidual=residual, Time=sample.Time, Axis=kind==Kind.Jump ? _live.JumpAxis : Vector3.zero };
         }
 
         // Captured at the first ordinary/missed decision before its recovery or final outcome.
-        internal Kind AtOpportunity(in SourceStepContext source, in PhysicsStepContext step, float age)
+        internal Witness Capture(in SourceStepContext source, in PhysicsStepContext step, float age)
         {
-            if (_full || !source.Matches(_previous) || !step.Valid || step.Epoch != source.Epoch ||
-                step.SourceSequence != source.Sequence || !float.IsFinite(age) || age < 0f ||
-                age > Physics.FootContactGeometryLimits.RecoveryMaxSourceAgeSeconds) return Kind.Unknown;
-            // Fixed can consume the same pose several times. Aging a verified jump uses
-            // elapsed seconds and does not extend the window or create another source sample.
-            if (_window == Kind.Jump && source.Time - _lastJump + age > HistorySeconds) return Kind.Continuous;
-            return _window;
+            if (!source.Matches(_previous) || !step.Valid || step.Epoch!=source.Epoch || step.SourceSequence!=source.Sequence)
+                return new Witness { Evidence=Proof.ClockMismatch };
+            var witness=_live;
+            witness.Age=age;
+            witness.ArchiveFull=_full;
+            if (!float.IsFinite(age) || age<0f || age>Physics.FootContactGeometryLimits.RecoveryMaxSourceAgeSeconds)
+                witness.Evidence=Proof.SourceAge;
+            if (witness.Evidence==Proof.Covered)
+                witness.Grade=witness.JumpAt!=0 && (source.Time-witness.JumpTime)+age<=HistorySeconds ?
+                    Kind.Jump : Kind.Continuous;
+            return witness;
         }
 
         private static Vector3 ShortArcVector(Quaternion q)

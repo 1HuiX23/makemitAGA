@@ -83,6 +83,11 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _lastScheduledFixed = fixedSequence;
             Report.CurrentUpperMass = upper.mass; Report.CurrentLowerMass = lower.mass; Report.CurrentFootMass = foot.mass;
             if (!Mass(upper.mass) || !Mass(lower.mass) || !Mass(foot.mass)) return Invalid("UPPER_LOAD_MASS_INVALID");
+            var command = leg != null ? leg.LeftStaticWeightCommand : default;
+            if (command.Reduced && (!stance || !Report.Enabled || !PelvisRunScopes.HasHipCoupling(scope) ||
+                !command.Matches(leg.RuntimeContext, fixedSequence, leg.Side, lower.GetInstanceID(), foot.GetInstanceID()) ||
+                command.Upper != upper.GetInstanceID() || footReport == null || !command.Frame.Source.Matches(footReport.RuntimeSourceContext)))
+                return Invalid("UPPER_LEFT_STATIC_WEIGHT_COMMAND_MISMATCH");
             if (stance)
             {
                 KneeSupportNormalReactionReport kr = leg?.KneeSupportReaction;
@@ -105,7 +110,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     Mathf.Abs(footReport.StanceFootNativeGravityFootMass - foot.mass) > 0.0001f ||
                     Mathf.Abs(kr.CurrentUpperMass - upper.mass) > 0.0001f || Mathf.Abs(kr.CurrentLowerMass - lower.mass) > 0.0001f)
                     return Invalid("UPPER_LOAD_GRAVITY_NORMAL_OR_MASS_INCONSISTENT");
-                Vector3 force = upper.mass * a * n;
+                Vector3 force = (upper.mass * a * command.Fraction) * n;
                 float impulse = force.magnitude * dt;
                 if (!V(force) || !F(impulse)) return Invalid("UPPER_LOAD_COMMAND_NONFINITE");
                 Report.CurrentEligible = true; Report.CurrentNormal = n; Report.CurrentExpectedImpulse = impulse;
@@ -264,6 +269,10 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 r.CurrentFixed != fixedSequence || r.CurrentEligible != loaded || r.CurrentApplied != loaded ||
                 r.GravityReadback != loaded || !V(r.CurrentUpperForce) || !V(r.CurrentLowerKneeForce) ||
                 !V(r.CurrentLowerAnkleForce) || !V(r.CurrentFootForce) || !V(r.CurrentGravity)) return false;
+            var command = leg.LeftStaticWeightCommand;
+            if (command.Reduced && (!loaded || leg.Side != "LEFT" || command.Frame.Local != fixedSequence ||
+                !command.Frame.Step.Matches(leg.RuntimeContext) || !leg.StanceLowerSelfWeightTransferCurrentApplied ||
+                leg.StanceLowerSelfWeightTransferCurrentFixed != fixedSequence)) return false;
             if (!loaded) return r.CurrentUpperForce == Vector3.zero && r.CurrentLowerKneeForce == Vector3.zero &&
                 r.CurrentLowerAnkleForce == Vector3.zero && r.CurrentFootForce == Vector3.zero && r.CurrentGravity == Vector3.zero;
             KneeSupportNormalReactionReport knee = leg.KneeSupportReaction;
@@ -278,7 +287,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 (r.CurrentNormal - knee.CurrentNormalWorld).magnitude > 0.0001f ||
                 (r.CurrentGravity - leg.StanceLowerNativeGravityGravityWorld).magnitude > 0.0001f ||
                 (r.CurrentGravity - foot.StanceFootNativeGravityGravityWorld).magnitude > 0.0001f) return false;
-            Vector3 force = -r.CurrentUpperMass * r.CurrentGravity;
+            if (command.Reduced && !command.LowerForceMatches(r.CurrentLowerMass, r.CurrentGravity, leg.StanceLowerSelfWeightTransferCurrentForceWorld)) return false;
+            Vector3 force = (-r.CurrentUpperMass * command.Fraction) * r.CurrentGravity;
             return (r.CurrentUpperForce - force).magnitude <= 0.0001f &&
                 (r.CurrentLowerKneeForce + force).magnitude <= 0.0001f &&
                 (r.CurrentLowerAnkleForce - force).magnitude <= 0.0001f &&

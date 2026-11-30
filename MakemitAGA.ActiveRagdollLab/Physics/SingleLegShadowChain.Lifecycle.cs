@@ -56,6 +56,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     out _lowerBody,
                     out _lowerCollider,
                     out _lowerVisual);
+                _builtLowerId = _lowerBody.GetInstanceID();
 
                 if (_profile.FootAnkleFoundationEnabled)
                 {
@@ -720,6 +721,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 _root = null;
                 _upperObject = _lowerObject = null;
                 _upperBody = _lowerBody = null;
+                _builtLowerId = 0;
                 _upperCollider = _lowerCollider = null;
                 _hipJoint = _kneeJoint = null;
                 _upperVisual = _lowerVisual = null;

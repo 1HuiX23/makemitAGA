@@ -55,6 +55,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private float _currentLowerSupportAcceleration;
         private float _currentFootLoadAcceleration;
         private Vector3 _currentTransferForceWorld;
+        private LeftTurnWeightRelief.Command _currentCommand;
 
         internal string Arm => _arm;
         internal bool Enabled => string.Equals(_arm, ArmB, StringComparison.Ordinal);
@@ -106,8 +107,11 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             Rigidbody footBody,
             Vector3 supportNormalWorld,
             float fixedDeltaTime,
-            SingleLegChainReport report)
+            SingleLegChainReport report, LeftTurnWeightRelief.Command command = default)
         {
+            if (_currentCommand.Reduced && _currentFixed == fixedSequence && report != null &&
+                _currentCommand.Frame.Step.Matches(report.RuntimeContext))
+                return Invalidate("LEFT_STATIC_WEIGHT_SOLVE_ALREADY_WRITTEN", report);
             if (traceEnabled) _traceSamples++;
             ClearCurrent();
 
@@ -124,6 +128,10 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _currentLowerMass = lowerBody.mass;
             _currentFootMass = footBody.mass;
 
+            if (command.Reduced && (report == null || !Enabled || !exactAuthorizedStance || !zeroFriction ||
+                !command.Matches(report.RuntimeContext, fixedSequence, report.Side, lowerBody.GetInstanceID(), footBody.GetInstanceID())))
+                return Invalidate("LEFT_STATIC_WEIGHT_COMMAND_MISMATCH", report);
+
             if (!exactAuthorizedStance || !zeroFriction)
             {
                 CopyToReport(report);
@@ -138,7 +146,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
             Vector3 n = supportNormalWorld.normalized;
             float expectedNormalAcceleration = Mathf.Max(0f, -Vector3.Dot(gravity, n));
-            float expectedForce = lowerBody.mass * expectedNormalAcceleration;
+            float expectedForce = lowerBody.mass * expectedNormalAcceleration * command.Fraction;
             float expectedImpulse = expectedForce * fixedDeltaTime;
             Vector3 transferForce = expectedForce * n;
             float lowerSupportA = expectedForce / lowerBody.mass;
@@ -161,6 +169,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 _footLoadAccelerationAbsMax = Mathf.Max(_footLoadAccelerationAbsMax, Mathf.Abs(footLoadA));
             }
 
+            _currentCommand = command;
             _currentExpectedForce = expectedForce;
             _currentExpectedImpulse = expectedImpulse;
             _currentLowerSupportAcceleration = lowerSupportA;
@@ -220,6 +229,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             report.StanceLowerSelfWeightTransferLowerSupportAccelerationMax = _lowerSupportAccelerationMax;
             report.StanceLowerSelfWeightTransferFootLoadAccelerationAbsMean = _eligibleSamples > 0 ? _footLoadAccelerationAbsSum / denom : 0f;
             report.StanceLowerSelfWeightTransferFootLoadAccelerationAbsMax = _footLoadAccelerationAbsMax;
+            report.LeftStaticWeightCommand = _currentCommand;
             report.StanceLowerSelfWeightTransferCurrentApplied = _currentApplied;
             report.StanceLowerSelfWeightTransferCurrentFixed = _currentFixed;
             report.StanceLowerSelfWeightTransferCurrentLowerMass = _currentLowerMass;
@@ -253,6 +263,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         private void ClearCurrent()
         {
+            _currentCommand = default;
             _currentApplied = false;
             _currentFixed = 0;
             _currentLowerMass = 0f;

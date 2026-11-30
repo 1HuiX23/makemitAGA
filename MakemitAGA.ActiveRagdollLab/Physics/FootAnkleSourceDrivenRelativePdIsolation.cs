@@ -95,6 +95,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal Vector3 CurrentBodyRelativeWLocal => _currentBodyRelativeWLocal;
         internal Vector3 CurrentAppliedRelativeAccelerationLocal => _currentAppliedRelativeAccelerationLocal;
         internal Vector3 CurrentTorqueWorld => _currentTorqueWorld;
+        internal bool CurrentApproachPrepared { get; private set; }
         internal bool CurrentAccelerationClamp => _currentAccelerationClamp;
         internal bool CurrentTorqueClamp => _currentTorqueClamp;
 
@@ -127,7 +128,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             Vector3 sourceRelativeAngularAccelerationLocal,
             Vector3 conditionedSourceRelativeAngularAccelerationLocal,
             float sourceSampleAgeSeconds,
-            FootAnkleFoundationReport report)
+            FootAnkleFoundationReport report, RightApproachAnklePreparation.Request approach = null)
         {
             _finite = true;
             _invalidReason = null;
@@ -234,8 +235,48 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     return Invalidate("NON_FINITE_ANKLE_PD_REALIZED_ACCELERATION", traceEnabled, report);
 
                 // True internal ankle actuator: equal and opposite physical torque, no world-space direct-Lower correction.
-                footBody.AddTorque(torqueWorld, ForceMode.Force);
-                lowerBody.AddTorque(-torqueWorld, ForceMode.Force);
+                bool prepared = false;
+                if (staleTargetW) approach?.StaleTarget();
+                if (!staleTargetW && approach != null && approach.Select(torqueWorld, predictedRelativeAccelerationWorld,
+                    sourceRelative, targetRelativeWLocal, targetAccelerationFeedforwardLocal, out var command))
+                {
+                    try
+                    {
+                        if (TryPredictEqualOppositeRelativeAcceleration(footBody, lowerBody, command.Torque, out var changed) &&
+                            changed.magnitude <= MaxRelativeAngularAcceleration + .001f && command.Torque.magnitude <= MaxInternalTorqueNm + 1e-6f)
+                        {
+                            var inverseLower = Quaternion.Inverse(lowerBody.rotation);
+                            var realizedLocal = inverseLower * changed;
+                            var requestedLocal = inverseLower * command.RequestWorld;
+                            if (FiniteVector(realizedLocal) && FiniteVector(requestedLocal))
+                            {
+                                torqueWorld = command.Torque;
+                                predictedRelativeAccelerationLocal = realizedLocal;
+                                rawAccelerationLocal = requestedLocal;
+                                accelerationClamp = requestedLocal.sqrMagnitude > MaxRelativeAngularAcceleration * MaxRelativeAngularAcceleration + .000001f;
+                                torqueClamp = command.TorqueClamped;
+                                prepared = true;
+                            }
+                        }
+                    }
+                    catch (System.Exception) { approach.MotorReadFault(); }
+                    if (!prepared) approach.Finish(false);
+                }
+                try
+                {
+                    footBody.AddTorque(torqueWorld, ForceMode.Force);
+                    lowerBody.AddTorque(-torqueWorld, ForceMode.Force);
+                }
+                catch
+                {
+                    if (prepared) approach.Finish(false, writeFault: true);
+                    throw;
+                }
+                if (prepared)
+                {
+                    CurrentApproachPrepared = true;
+                    approach.Finish(true);
+                }
 
                 _currentPoseErrorLocal = poseErrorLocal;
                 _currentTargetRelativeWLocal = targetRelativeWLocal;
@@ -420,6 +461,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         private void ClearCurrentCommand()
         {
+            CurrentApproachPrepared = false;
             _currentPoseErrorLocal = Vector3.zero;
             _currentTargetRelativeWLocal = Vector3.zero;
             _currentTargetRelativeALocal = Vector3.zero;

@@ -195,8 +195,8 @@ namespace MakemitAGA.ActiveRagdollLab.Model
         public int ContactShadowMinRaycastMatchSamples, ContactShadowMinMatchedCallbacks;
         public bool ContactShadowPrepared;
         public bool ContactShadowActive;
-        internal bool PrecontactColliderActive;
-        internal bool FormalStanceColliderActive => ContactShadowActive && !PrecontactColliderActive;
+        internal bool PrecontactColliderActive, LeftReleaseColliderActive;
+        internal bool FormalStanceColliderActive => ContactShadowActive && !PrecontactColliderActive && !LeftReleaseColliderActive;
         public int ContactShadowAuthorizedColliderInstanceId;
         public string ContactShadowAuthorizedColliderPath;
         public int ContactShadowSceneColliderCount;

@@ -18,17 +18,24 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal bool ContactEntryContinuous => _footFoundation != null && _footFoundation.ContactEntryContinuous;
         internal bool StanceLoadAdmissionSelected => _footFoundation != null && _footFoundation.StanceLoadAdmissionSelected;
         internal RightFootPrecontact.Mode PrecontactMode => _footFoundation?.PrecontactMode ?? RightFootPrecontact.Mode.Off;
+        internal LeftReleaseContact.Role RetentionRole => _footFoundation?.RetentionRole ?? LeftReleaseContact.Role.Off;
+        internal bool ReleaseReadyForSolve(in PhysicsStepContext step) =>
+            _footFoundation != null && _footFoundation.ReleaseReadyForSolve(step);
+        internal bool NeedsReleasePeer => _footFoundation != null && _footFoundation.NeedsReleasePeer;
+        internal bool ResolveReleaseContact(PhysicsStepContext step, SingleLegShadowChain peer) =>
+            _footFoundation.ResolveReleaseContact(step, peer?._footFoundation);
+
         internal bool ContactEntryRecovery => _footFoundation != null && _footFoundation.ContactEntryRecovery;
         internal bool GroundReferenceEnabled => _footFoundation != null && _footFoundation.GroundReferenceEnabled;
         internal bool GroundReferenceApplied => _footFoundation != null && _footFoundation.GroundReferenceApplied;
         internal bool FootGroundTrajectorySelected => _footFoundation != null && _footFoundation.FootGroundTrajectorySelected;
         internal bool FootKneeProgressSelected => _footFoundation != null && _footFoundation.FootKneeProgressSelected;
         internal bool GroundReferencePartial => _footFoundation != null && _footFoundation.GroundReferencePartial;
-        internal void SelectContactEntryContinuous(bool enabled, bool recovery = false, bool groundReference = false, bool partialGround = false, bool loadAdmission = false, bool footTrajectory = false, bool footKneeProgress = false, RightFootPrecontact.Mode precontact = RightFootPrecontact.Mode.Off)
+        internal void SelectContactEntryContinuous(bool enabled, bool recovery = false, bool groundReference = false, bool partialGround = false, bool loadAdmission = false, bool footTrajectory = false, bool footKneeProgress = false, RightFootPrecontact.Mode precontact = RightFootPrecontact.Mode.Off, LeftReleaseContact.Role retention = LeftReleaseContact.Role.Off, string approachArm = null)
         {
             if (_footFoundation == null || _traceEnabled || _dynamicScope != PelvisRunScope.DynamicLegFreeSpace)
                 throw new InvalidOperationException("CONTACT_ENTRY_SELECTION_OUTSIDE_PREPARATION");
-            _footFoundation.SelectContactEntryContinuous(enabled, recovery, groundReference, partialGround, loadAdmission, footTrajectory, footKneeProgress, precontact);
+            _footFoundation.SelectContactEntryContinuous(enabled, recovery, groundReference, partialGround, loadAdmission, footTrajectory, footKneeProgress, precontact, retention, approachArm);
         }
         internal bool DynamicContactSelected => PelvisRunScopes.IsContact(_dynamicScope);
         internal DynamicContactBoundaryIssue DynamicContactIssue => GetDynamicContactIssue(_dynamicScope);

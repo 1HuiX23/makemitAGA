@@ -137,7 +137,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         // A convex ball cuts a closed interval, possibly [lo>0,hi]. Find its minimum
         // first, then bisect each crossing from the feasible side. Fixed bounded work;
         // no allocations, iterative physics, trace dependence or arbitrary search grid.
-        private static bool BallInterval(Vector3 start, Vector3 end, float cap, ref float lo, ref float hi)
+        internal static bool BallInterval(Vector3 start, Vector3 end, float cap, ref float lo, ref float hi)
         {
             if (!V(start) || !V(end) || !F(cap) || cap <= 0f) return false;
             Vector3 delta = end - start;

@@ -21,6 +21,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private const float Epsilon = 0.0000001f;
         internal readonly KneeSupportNormalReactionReport Report = new KneeSupportNormalReactionReport();
 
+        private float _priorPeakForce, _priorPeakAcceleration, _previousAdjacentForce;
+        private int _amendableFixed;
+
         internal KneeSupportNormalReactionIsolation() { Select(false); }
         internal bool Enabled => Report.Enabled;
         internal bool Finite => Report.Finite;
@@ -42,6 +45,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         {
             // Trace resets statistics only. Preserve live receipts and fault latches;
             // selector/drive transitions own recovery and physical-state clearing.
+            _amendableFixed=0;
             Report.NormalConstraintWrites = Report.NearCapWrites = Report.AdjacentSignFlips = 0;
             Report.Samples = Report.Eligible = Report.NonStance = Report.Writes = Report.NonzeroCandidates = 0;
             Report.UpwardWrites = Report.DownwardWrites = Report.FirstWrittenFixed = Report.LastWrittenFixed = 0;
@@ -54,6 +58,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         // Clear live output only; immutable completed evidence is built before selector reset.
         internal void Quiesce()
         {
+            _amendableFixed=0;
             Report.CurrentFixed = Report.CurrentSourceFixed = 0;
             Report.CurrentNormalConstraint = false;
             Report.CurrentEligible = Report.CurrentApplied = false;
@@ -114,6 +119,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             Report.CurrentCandidateUpperForceWorld = upperForce;
             if (trace)
             {
+                _priorPeakForce=Report.PeakAbsForce;
+                _priorPeakAcceleration=Report.PeakUpperAcceleration;
+                _previousAdjacentForce=previousApplied && previousFixed+1==fixedSequence ? previousForce : 0f;
                 Report.Eligible++;
                 if (forceAbs > 0.001f) Report.NonzeroCandidates++;
                 Report.CandidateAbsForceSum += forceAbs;
@@ -139,8 +147,41 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 if (Report.FirstWrittenFixed == 0) Report.FirstWrittenFixed = fixedSequence;
                 Report.LastWrittenFixed = fixedSequence;
                 Report.LastWrittenForceWorld = upperForce;
+                if (normalConstraint) _amendableFixed=fixedSequence;
             }
             return true;
+        }
+
+        internal bool CanAmend(int local) => _amendableFixed==local && local>0 && Report.Finite &&
+            Report.CurrentFixed==local && Report.CurrentSourceFixed==local && Report.CurrentApplied && Report.CurrentNormalConstraint;
+
+        internal void AddBrakeReaction(Rigidbody upper,Vector3 difference)
+        {
+            _amendableFixed=0;
+            upper.AddForce(difference,ForceMode.Force);
+        }
+
+        // The per-solve totals contain the baseline already. Replace its contribution with
+        // the final normal command. The separate pulse receipt counts the extra native calls.
+        internal void PublishBrake(Vector3 upperNet,float lowerNormal,float dt)
+        {
+            Vector3 n=Report.CurrentNormalWorld, original=Report.CurrentUpperForceWorld;
+            float oldAbs=original.magnitude, newAbs=upperNet.magnitude;
+            float oldJ=Vector3.Dot(original,n)*dt, newJ=Vector3.Dot(upperNet,n)*dt;
+            float cap=.95f*Report.CurrentLowerMass*KneeCharacterJointResponseIsolation.TetherMaxAcceleration;
+            int Bit(bool yes) => yes ? 1 : 0;
+            bool Flip(float force) => _previousAdjacentForce*force<0f && Mathf.Abs(_previousAdjacentForce)>.001f && Mathf.Abs(force)>.001f;
+            Report.NonzeroCandidates+=Bit(newAbs>.001f)-Bit(oldAbs>.001f);
+            Report.NearCapWrites+=Bit(newAbs>=cap)-Bit(oldAbs>=cap);
+            Report.AdjacentSignFlips+=Bit(Flip(lowerNormal))-Bit(Flip(Report.CurrentLowerForceNormal));
+            Report.UpwardWrites+=Bit(newJ>Epsilon)-Bit(oldJ>Epsilon);
+            Report.DownwardWrites+=Bit(newJ< -Epsilon)-Bit(oldJ< -Epsilon);
+            Report.CandidateAbsForceSum+=(double)newAbs-oldAbs;
+            Report.AppliedNormalImpulseSum+=(double)newJ-oldJ;
+            Report.PeakAbsForce=Mathf.Max(_priorPeakForce,newAbs);
+            Report.PeakUpperAcceleration=Mathf.Max(_priorPeakAcceleration,newAbs/Report.CurrentUpperMass);
+            Report.CurrentLowerForceNormal=lowerNormal;
+            Report.CurrentCandidateUpperForceWorld=Report.CurrentUpperForceWorld=Report.LastWrittenForceWorld=upperNet;
         }
 
         internal static bool SelectorContract(KneeSupportNormalReactionReport r, string arm) =>

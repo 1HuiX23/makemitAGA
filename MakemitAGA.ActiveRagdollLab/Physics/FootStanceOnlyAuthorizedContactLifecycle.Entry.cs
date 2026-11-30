@@ -23,13 +23,25 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private int _entryEvaluatedActivations, _entryMissedLogs;
         private float _entryPenetrationPeak, _entryEnabledPenetrationPeak;
         private EntryGeometry _entryGeometry;
+        internal ref readonly EntryGeometry SelectedEntryGeometry => ref _entryGeometry;
+        internal bool HasSelectedEntryGeometry(int local) => _entryGeometryFixed == local && _entryGeometry.Valid;
         private int _entryGeometryFixed;
         private bool _entryGeometryAtEnable;
 
         // Read-only event markers. Keep the first depth violation even when stance confirmation arrives later.
         internal bool FirstMissThisStep { get; private set; }
         internal OrdinaryFootEntry.Sample EntrySample { get; private set; }
+
+        // Read the owner's clock after this solve's entry decision, including an actual
+        // reset on weak gait. A cached hold for another support is not current evidence.
+        internal bool TryReadEntryHold(int local,int floor,out float seconds)
+        {
+            seconds=_qualifiedStanceSeconds;
+            return _enabled && _finite && _continuousEntry && local>0 && EntrySample.Local==local &&
+                floor!=0 && (_qualifiedStanceColliderId==floor || _qualifiedStanceColliderId==0 && seconds==0f);
+        }
         private int _depthLatchFixed;
+        internal int CurrentDepthLatch => _entryWindowMissed ? _depthLatchFixed : 0;
         internal int FirstMissDepthFixed => FirstMissThisStep ? _depthLatchFixed : 0;
         internal bool MissInProgress => _entryMissCounted;
         internal bool OrdinaryEnabledThisStep { get; private set; }

@@ -36,7 +36,8 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
         {
             if (OwnsScope || CleanupPending) throw new InvalidOperationException("SESSION_BUSY_OR_CLEANUP_PENDING");
             RunId++; Arm = arm; Scene = scene; Started = false; PendingSteps = 0; StopReason = null;
-            StopTrigger = _firstAutomaticCause = null;
+            StopTrigger = _firstAutomaticCause = null; FirstNoticeStamp = FirstNoticeLoggerTicks = null;
+            FirstNoticeLoggerReturned = false;
             _preparingFor = preparingFor;
             Phase = RunPhase.Preparing;
         }
@@ -61,10 +62,20 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
         // Capture before the native owner turns selectors/drive off. Later health
         // checks observe that shutdown, not necessarily the original fault.
         // This is result provenance only; it never changes eligibility or timing.
-        internal void RecordAutomaticStop(string owner, string reason)
+        internal long? FirstNoticeStamp { get; private set; }
+        internal long? FirstNoticeLoggerTicks { get; private set; }
+        internal bool FirstNoticeLoggerReturned { get; private set; }
+        internal bool RecordAutomaticStop(string owner, string reason)
         {
-            if (!Active || _firstAutomaticCause != null) return;
+            if (!Active || _firstAutomaticCause != null) return false;
+            FirstNoticeStamp = System.Diagnostics.Stopwatch.GetTimestamp();
             _firstAutomaticCause = "AUTO_FIRST_CAUSE:" + OneLine(owner) + ":" + OneLine(reason);
+            return true;
+        }
+        internal void RecordFirstNoticeLogger(long? stamp,long elapsed,bool returned)
+        {
+            if (!stamp.HasValue || stamp!=FirstNoticeStamp || FirstNoticeLoggerTicks.HasValue) return;
+            FirstNoticeLoggerTicks=elapsed; FirstNoticeLoggerReturned=returned;
         }
         private static string OneLine(string value) => (value ?? "<none>").Replace('\r', ' ').Replace('\n', ' ');
         internal bool BeginStop(string reason)

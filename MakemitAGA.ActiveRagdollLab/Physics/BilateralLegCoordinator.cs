@@ -429,18 +429,16 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 bool pairsApplied;
                 using (LandingObservationTiming.Run.Measure(LandingObservationTiming.Stage.HipPair))
                     pairsApplied = _primary.CommitBilateralHipPairs(step, _secondary, decisionPending);
+                bool primaryLeft = string.Equals(PrimarySide, "LEFT", StringComparison.OrdinalIgnoreCase);
+                var left = primaryLeft ? _primary : _secondary;
+                var right = primaryLeft ? _secondary : _primary;
                 if (!pairsApplied)
                     FailCloseStanceContactIsolation("HIP_BILATERAL_FORCE_COMPLETION_FAILED:" +
                         (_primary.HipAnchorPair.Issue ?? (_secondary?.HipAnchorPair.Issue) ?? "INPUT_OR_CLOCK"));
                 else if (!_torso.CompleteHipTranslationReaction(step, _primary.HipAnchorPair, _secondary.HipAnchorPair, decisionPending))
                     FailCloseStanceContactIsolation("HIP_PAIR_RECEIVER_ATTITUDE_COMPLETION_FAILED:" + (_torso.HipCompletionIssue ?? "UNKNOWN"));
-                else if (!_primary.CompleteHipControllerStep(step) || !_secondary.CompleteHipControllerStep(step))
-                    FailCloseStanceContactIsolation("HIP_CONTROLLER_CONTINUATION_FAILED");
-                else
+                else if (CompleteHipControllersAndRelease(step, left, right))
                 {
-                    bool primaryLeft = string.Equals(PrimarySide, "LEFT", StringComparison.OrdinalIgnoreCase);
-                    var left = primaryLeft ? _primary : _secondary;
-                    var right = primaryLeft ? _secondary : _primary;
                     if (!CompleteLandingPulse(step, left, right, primaryLeft, decisionPending, out bool pulseApplied))
                     {
                         FailCloseStanceContactIsolation("HIP_LANDING_PULSE_FAILED:" + (_torso.HipCompletionIssue ?? "UNKNOWN"));
@@ -453,14 +451,26 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     var transitions = LandingObservationTiming.Run.Transitions;
                     if (transitions != null)
                     {
+                        if (transitions.HasRightShinRequest) right.ObserveRightShinLanding(step,transitions,pulseApplied);
                         left.ObserveLandingRise(step, right, transitions, primaryLeft, pulseApplied);
                         left.ObserveTurnHandoff(0,step,transitions);
                         right.ObserveTurnHandoff(1,step,transitions);
                     }
-                    if (LandingObservationTiming.Run.EarlyProbe)
+                    if (!left.CompleteHandoffHeight(step,right,pulseApplied,_torso.PelvisReceiverControl.Arm,out var heightIssue))
                     {
-                        left.ObserveParentHeight(step, right);
-                        right.ObserveRightThighTracking(step, left);
+                        FailCloseStanceContactIsolation("LEFT_HANDOFF_HEIGHT_" + heightIssue);
+                        return;
+                    }
+                    if (!right.CompleteRightShoeCommand(step,left,pulseApplied,_torso.PelvisReceiverControl.Arm,out var rightIssue))
+                    {
+                        FailCloseStanceContactIsolation("RIGHT_SHOE_COMMAND_" + rightIssue);
+                        return;
+                    }
+                    var brake=left.CompleteLoadedAnkleBrake(step,right,pulseApplied,rightIssue,_torso.PelvisReceiverControl.Arm);
+                    if (LeftLoadedAnkleBrake.Failed(brake))
+                    {
+                        FailCloseStanceContactIsolation("LEFT_LOADED_KNEE_BRAKE_"+brake);
+                        return;
                     }
                 }
             }

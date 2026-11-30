@@ -2,11 +2,13 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net6.0</TargetFramework>
+    <!-- Measure the optimized fixed-step path without changing JIT tiers during an allocation sample. -->
+    <TieredCompilation>false</TieredCompilation>
     <LangVersion>10.0</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <IsPackable>false</IsPackable>
-    <Version>0.4.183</Version>
+    <Version>0.4.244</Version>
     <AssemblyName>ARL.Contracts</AssemblyName>
   </PropertyGroup>
   <!-- Link the real implementations, rather than keeping a second copy of their algorithms.
@@ -23,7 +25,6 @@
     <Compile Include="../Runtime/LandingObservationTiming.cs" Link="Production/LandingObservationTiming.cs" />
     <Compile Include="../Physics/KneeFlexionFeedbackHeadroomAllocationIsolation.cs" Link="Production/KneeFlexionFeedbackHeadroomAllocationIsolation.cs" />
     <Compile Include="../Model/SingleLegChainReport.KneeAllocation.cs" Link="Production/SingleLegChainReport.KneeAllocation.cs" />
-    <Compile Include="../Physics/ParentHeightAllocation.cs" Link="Production/ParentHeightAllocation.cs" />
     <Compile Include="../Physics/RightKneePivot.cs" Link="Production/RightKneePivot.cs" />
     <Compile Include="../Physics/LeftLegHeightPreparation.Foot.cs" Link="Production/LeftLegHeightPreparation.Foot.cs" />
     <Compile Include="../Physics/LeftLegHeightPreparation.cs" Link="Production/LeftLegHeightPreparation.cs" />
@@ -34,26 +35,140 @@
     <Compile Include="../Physics/LeftFootReleaseTrace.Shin.cs" Link="Production/LeftFootReleaseTrace.Shin.cs" />
     <Compile Include="../Physics/LeftFootReleaseForecast.cs" Link="Production/LeftFootReleaseForecast.cs" />
     <Compile Include="../Physics/LeftFootReleaseTrace.cs" Link="Production/LeftFootReleaseTrace.cs" />
+    <Compile Include="../Physics/FootGroundIdentityReading.cs" Link="Production/FootGroundIdentityReading.cs" />
+    <Compile Include="../Physics/FootAnkleProxyFoundation.ReleaseContact.cs" Link="Production/FootAnkleProxyFoundation.ReleaseContact.cs" />
+    <Compile Include="../Physics/HandoffMaterial.cs" Link="Production/HandoffMaterial.cs" />
+    <Compile Include="../Physics/LeftHandoffBrake.cs" Link="Production/LeftHandoffBrake.cs" />
+    <EmbeddedResource Include="Fixtures/LeftHandoff190.tsv" LogicalName="ARL.Contracts.LeftHandoff190" />
+    <EmbeddedResource Include="Fixtures/LeftHandoff189.tsv" LogicalName="ARL.Contracts.LeftHandoff189" />
+    <EmbeddedResource Include="Fixtures/LeftHandoff188.tsv" LogicalName="ARL.Contracts.LeftHandoff188" />
+    <Compile Include="../Physics/LeftHandoffActuation.cs" Link="Production/LeftHandoffActuation.cs" />
+    <EmbeddedResource Include="Fixtures/LeftTurnPrefix234.tsv" LogicalName="ARL.Contracts.LeftTurnPrefix234" />
+    <EmbeddedResource Include="Fixtures/LeftLoadedIntervals193195.tsv" LogicalName="ARL.Contracts.LeftLoadedIntervals193195" />
+    <EmbeddedResource Include="Fixtures/LeftLoadedCommands193195.tsv" LogicalName="ARL.Contracts.LeftLoadedCommands193195" />
+    <EmbeddedResource Include="Fixtures/LeftLoaded204.tsv" LogicalName="ARL.Contracts.LeftLoaded204" />
+    <Compile Include="../Physics/RightSwingDescentAudit.cs" Link="Production/RightSwingDescentAudit.cs" />
+    <EmbeddedResource Include="Fixtures/RightSwingDescent206.tsv" LogicalName="ARL.Contracts.RightSwingDescent206" />
+    <Compile Include="../Physics/RightLandingPhaseAudit.cs" Link="Production/RightLandingPhaseAudit.cs" />
+    <EmbeddedResource Include="Fixtures/RightLandingPhase204205.tsv" LogicalName="ARL.Contracts.RightLandingPhase204205" />
+    <EmbeddedResource Include="Fixtures/RightHandoff204.tsv" LogicalName="ARL.Contracts.RightHandoff204" />
+    <EmbeddedResource Include="Fixtures/LeftLoadedFeedback203.tsv" LogicalName="ARL.Contracts.LeftLoadedFeedback203" />
+    <EmbeddedResource Include="Fixtures/LeftLoaded202.tsv" LogicalName="ARL.Contracts.LeftLoaded202" />
+    <Compile Include="../Physics/LeftLoadedAnkleActuation.cs" Link="Production/LeftLoadedAnkleActuation.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.UpwardLimit.cs" Link="Production/LeftLoadedAnkleAudit.UpwardLimit.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.Travel.cs" Link="Production/LeftLoadedAnkleAudit.Travel.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.Physical.cs" Link="Production/LeftLoadedAnkleAudit.Physical.cs" />
+    <Compile Include="../Physics/LoadedAnklePoint.cs" Link="Production/LoadedAnklePoint.cs" />
+    <Compile Include="../Physics/UpperSelfWeightSupportNormalLoadTransferIsolation.cs" Link="Production/UpperSelfWeightSupportNormalLoadTransferIsolation.cs" />
+    <Compile Include="../Physics/LowerSelfWeightSupportNormalLoadTransferIsolation.cs" Link="Production/LowerSelfWeightSupportNormalLoadTransferIsolation.cs" />
+    <Compile Include="../Model/UpperSelfWeightSupportReport.cs" Link="Production/UpperSelfWeightSupportReport.cs" />
+    <EmbeddedResource Include="Fixtures/LeftTurnWeight243.tsv" LogicalName="ARL.Contracts.LeftTurnWeight243" />
+    <Compile Include="../Physics/LeftTurnWeightRelief.cs" Link="Production/LeftTurnWeightRelief.cs" />
+    <Compile Include="../Physics/LeftTurnLoadPrefix.cs" Link="Production/LeftTurnLoadPrefix.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.TurnPrefix.cs" Link="Production/LeftLoadedAnkleAudit.TurnPrefix.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.Point.cs" Link="Production/LeftLoadedAnkleAudit.Point.cs" />
+    <Compile Include="../Physics/RightFormalLoadAudit.EntryRebound.cs" Link="Production/RightFormalLoadAudit.EntryRebound.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleBrake.cs" Link="Production/LeftLoadedAnkleBrake.cs" />
+    <EmbeddedResource Include="Fixtures/RightSteady201.tsv" LogicalName="ARL.Contracts.RightSteady201" />
+    <EmbeddedResource Include="Fixtures/RightShoeRecheck200.tsv" LogicalName="ARL.Contracts.RightShoeRecheck200" />
+    <EmbeddedResource Include="Fixtures/LeftReference201.tsv" LogicalName="ARL.Contracts.LeftReference201" />
+    <EmbeddedResource Include="Fixtures/LeftLoaded200.tsv" LogicalName="ARL.Contracts.LeftLoaded200" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.LeadSequence.cs" Link="Production/LeftLoadedAnkleAudit.LeadSequence.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.CarryReturn.cs" Link="Production/LeftLoadedAnkleAudit.CarryReturn.cs" />
+    <Compile Include="../Physics/KneeSupportNormalFeedback.cs" Link="Production/KneeSupportNormalFeedback.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.LeadCohort.cs" Link="Production/LeftLoadedAnkleAudit.LeadCohort.cs" />
+    <Compile Include="../Runtime/PelvisStopOutput.cs" Link="Production/PelvisStopOutput.cs" />
+    <Compile Include="../Runtime/PelvisStopTiming.cs" Link="Production/PelvisStopTiming.cs" />
+    <EmbeddedResource Include="Fixtures/RightCallback208.tsv" LogicalName="ARL.Contracts.RightCallback208" />
+    <EmbeddedResource Include="Fixtures/LeadSequence210.tsv" LogicalName="ARL.Contracts.LeadSequence210" />
+    <EmbeddedResource Include="Fixtures/CarryReturn211.tsv" LogicalName="ARL.Contracts.CarryReturn211" />
+    <EmbeddedResource Include="Fixtures/LeftLead207.tsv" LogicalName="ARL.Contracts.LeftLead207" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.Reference.cs" Link="Production/LeftLoadedAnkleAudit.Reference.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.Rolling.cs" Link="Production/LeftLoadedAnkleAudit.Rolling.cs" />
+    <Compile Include="../Physics/LeftLoadedAnkleAudit.cs" Link="Production/LeftLoadedAnkleAudit.cs" />
+    <Compile Include="../Physics/LeftHandoffHeight.cs" Link="Production/LeftHandoffHeight.cs" />
+    <EmbeddedResource Include="Fixtures/LeftHandoff187.tsv" LogicalName="ARL.Contracts.LeftHandoff187" />
+    <EmbeddedResource Include="Fixtures/LeftHandoff186.tsv" LogicalName="ARL.Contracts.LeftHandoff186" />
+    <EmbeddedResource Include="Fixtures/RightFirstReady193194.tsv" LogicalName="ARL.Contracts.RightFirstReady193194" />
+    <EmbeddedResource Include="Fixtures/RightPostFirst202213215.tsv" LogicalName="ARL.Contracts.RightPostFirst202213215" />
+    <EmbeddedResource Include="Fixtures/RightBeforeFirst199.tsv" LogicalName="ARL.Contracts.RightBeforeFirst199" />
+    <EmbeddedResource Include="Fixtures/RightAdjacentPrecontact199.tsv" LogicalName="ARL.Contracts.RightAdjacentPrecontact199" />
+    <EmbeddedResource Include="Fixtures/RightBeforeFirst198.tsv" LogicalName="ARL.Contracts.RightBeforeFirst198" />
+    <EmbeddedResource Include="Fixtures/RightBeforeFirst197.tsv" LogicalName="ARL.Contracts.RightBeforeFirst197" />
+    <EmbeddedResource Include="Fixtures/RightAdjacentPrecontact193198.tsv" LogicalName="ARL.Contracts.RightAdjacentPrecontact193198" />
+    <EmbeddedResource Include="Fixtures/RightBeforeFirst193196.tsv" LogicalName="ARL.Contracts.RightBeforeFirst193196" />
+    <Compile Include="../Physics/RightBeforeFirstAudit.ShallowExit.cs" Link="Production/RightBeforeFirstAudit.ShallowExit.cs" />
+    <Compile Include="../Physics/RightBeforeFirstAudit.Recheck.cs" Link="Production/RightBeforeFirstAudit.Recheck.cs" />
+    <Compile Include="../Physics/RightBeforeFirstAudit.Continuation.cs" Link="Production/RightBeforeFirstAudit.Continuation.cs" />
+    <Compile Include="../Physics/RightBeforeFirstAudit.Forecast.cs" Link="Production/RightBeforeFirstAudit.Forecast.cs" />
+    <Compile Include="../Physics/RightBeforeFirstAudit.Actuation.cs" Link="Production/RightBeforeFirstAudit.Actuation.cs" />
+    <Compile Include="../Physics/RightBeforeFirstAudit.cs" Link="Production/RightBeforeFirstAudit.cs" />
+    <Compile Include="../Physics/RightFirstReadyRescue.cs" Link="Production/RightFirstReadyRescue.cs" />
+    <Compile Include="../Physics/RightReturnHandoff.cs" Link="Production/RightReturnHandoff.cs" />
+    <Compile Include="../Physics/RightFormalLoadAudit.ReturnHandoff.cs" Link="Production/RightFormalLoadAudit.ReturnHandoff.cs" />
+    <Compile Include="../Physics/RightReturnBudget.cs" Link="Production/RightReturnBudget.cs" />
+    <Compile Include="../Physics/RightFormalLoadAudit.ReturnBudget.cs" Link="Production/RightFormalLoadAudit.ReturnBudget.cs" />
+    <Compile Include="../Physics/RightLandingPhaseAudit.Divergence.cs" Link="Production/RightLandingPhaseAudit.Divergence.cs" />
+    <Compile Include="../Physics/RightLandingPhaseAudit.Rise.cs" Link="Production/RightLandingPhaseAudit.Rise.cs" />
+    <EmbeddedResource Include="Fixtures/RightReturn214.tsv" LogicalName="ARL.Contracts.RightReturn214" />
+    <EmbeddedResource Include="Fixtures/RightReturn213.tsv" LogicalName="ARL.Contracts.RightReturn213" />
+    <EmbeddedResource Include="Fixtures/ProjectedReturn212.tsv" LogicalName="ARL.Contracts.ProjectedReturn212" />
+    <EmbeddedResource Include="Fixtures/RightReturn209.tsv" LogicalName="ARL.Contracts.RightReturn209" />
+    <Compile Include="../Physics/RightNearGroundCandidate.cs" Link="Production/RightNearGroundCandidate.cs" />
+    <Compile Include="../Physics/LeftSupportAnkleRise.cs" Link="Production/LeftSupportAnkleRise.cs" />
+    <Compile Include="../Physics/RightHighClearanceChoice.cs" Link="Production/RightHighClearanceChoice.cs" />
+    <Compile Include="../Physics/RightFormalLoadAudit.Callback.cs" Link="Production/RightFormalLoadAudit.Callback.cs" />
+    <Compile Include="../Physics/RightFormalLoadAudit.NearGround.cs" Link="Production/RightFormalLoadAudit.NearGround.cs" />
+    <EmbeddedResource Include="Fixtures/RightHighClearance193.tsv" LogicalName="ARL.Contracts.RightHighClearance193" />
+    <EmbeddedResource Include="Fixtures/LeftSupportRise193.tsv" LogicalName="ARL.Contracts.LeftSupportRise193" />
+    <EmbeddedResource Include="Fixtures/RightNearGround192.tsv" LogicalName="ARL.Contracts.RightNearGround192" />
+    <Compile Include="../Physics/RightFormalLoadAudit.cs" Link="Production/RightFormalLoadAudit.cs" />
+    <EmbeddedResource Include="Fixtures/RightFormalLoad191.tsv" LogicalName="ARL.Contracts.RightFormalLoad191" />
+    <Compile Include="../Physics/LeftHandoffAudit.cs" Link="Production/LeftHandoffAudit.cs" />
+    <Compile Include="../Physics/StanceLoadAdmission.cs" Link="Production/StanceLoadAdmission.cs" />
+    <EmbeddedResource Include="Fixtures/LeftHandoff185.tsv" LogicalName="ARL.Contracts.LeftHandoff185" />
+    <Compile Include="../Physics/LeftReleaseContact.cs" Link="Production/LeftReleaseContact.cs" />
+    <EmbeddedResource Include="Fixtures/LeftPairRelease185.tsv" LogicalName="ARL.Contracts.LeftPairRelease185" />
     <Compile Include="../Physics/RightFootLandingForecast.cs" Link="Production/RightFootLandingForecast.cs" />
-    <Compile Include="../Physics/LandingEventHistory.AnkleSequence.cs" Link="Production/LandingEventHistory.AnkleSequence.cs" />
+    <EmbeddedResource Include="Fixtures/RightSteady183.tsv" LogicalName="ARL.Contracts.RightSteady183" />
+    <EmbeddedResource Include="Fixtures/RightReleaseHeight216217.tsv" LogicalName="ARL.Contracts.RightReleaseHeight216217" />
+    <EmbeddedResource Include="Fixtures/LeftAnklePoint229.tsv" LogicalName="ARL.Contracts.LeftAnklePoint229" />
+    <EmbeddedResource Include="Fixtures/RightPreparation230.tsv" LogicalName="ARL.Contracts.RightPreparation230" />
+    <EmbeddedResource Include="Fixtures/RightOrdinary230.tsv" LogicalName="ARL.Contracts.RightOrdinary230" />
+    <EmbeddedResource Include="Fixtures/RightShoeEntry229.tsv" LogicalName="ARL.Contracts.RightShoeEntry229" />
+    <EmbeddedResource Include="Fixtures/RightShoeH2_231.tsv" LogicalName="ARL.Contracts.RightShoeH2_231" />
+    <EmbeddedResource Include="Fixtures/RightApproach236.tsv" LogicalName="ARL.Contracts.RightApproach236" />
+    <EmbeddedResource Include="Fixtures/RightLandingCoord235.tsv" LogicalName="ARL.Contracts.RightLandingCoord235" />
+    <EmbeddedResource Include="Fixtures/RightPreLatch234.tsv" LogicalName="ARL.Contracts.RightPreLatch234" />
+    <EmbeddedResource Include="Fixtures/RightPreLatch232.tsv" LogicalName="ARL.Contracts.RightPreLatch232" />
+    <EmbeddedResource Include="Fixtures/RightMissBouts231.tsv" LogicalName="ARL.Contracts.RightMissBouts231" />
+    <EmbeddedResource Include="Fixtures/RightShoeH2Continuation228.tsv" LogicalName="ARL.Contracts.RightShoeH2Continuation228" />
+    <EmbeddedResource Include="Fixtures/RightShoePoseLead228.tsv" LogicalName="ARL.Contracts.RightShoePoseLead228" />
+    <EmbeddedResource Include="Fixtures/RightChainHeight227.tsv" LogicalName="ARL.Contracts.RightChainHeight227" />
+    <EmbeddedResource Include="Fixtures/RightFallingPrep226.tsv" LogicalName="ARL.Contracts.RightFallingPrep226" />
+    <EmbeddedResource Include="Fixtures/RightStrongApproach224.tsv" LogicalName="ARL.Contracts.RightStrongApproach224" />
+    <EmbeddedResource Include="Fixtures/RightPostPrecontact223.tsv" LogicalName="ARL.Contracts.RightPostPrecontact223" />
+    <EmbeddedResource Include="Fixtures/RightReleasePoseBudget222.tsv" LogicalName="ARL.Contracts.RightReleasePoseBudget222" />
+    <EmbeddedResource Include="Fixtures/RightIssuedShoe221.tsv" LogicalName="ARL.Contracts.RightIssuedShoe221" />
+    <EmbeddedResource Include="Fixtures/RightReleaseQualification220.tsv" LogicalName="ARL.Contracts.RightReleaseQualification220" />
+    <EmbeddedResource Include="Fixtures/RightReleaseDescent219.tsv" LogicalName="ARL.Contracts.RightReleaseDescent219" />
+    <EmbeddedResource Include="Fixtures/RightReleaseHeight218.tsv" LogicalName="ARL.Contracts.RightReleaseHeight218" />
+    <EmbeddedResource Include="Fixtures/LeftBrakeTravel218.tsv" LogicalName="ARL.Contracts.LeftBrakeTravel218" />
+    <EmbeddedResource Include="Fixtures/RightSupportInterval213.tsv" LogicalName="ARL.Contracts.RightSupportInterval213" />
     <EmbeddedResource Include="Fixtures/RightStanceReentry182.tsv" LogicalName="ARL.Contracts.RightStanceReentry182" />
     <EmbeddedResource Include="Fixtures/RightPrecontactPhysical181.tsv" LogicalName="ARL.Contracts.RightPrecontactPhysical181" />
     <EmbeddedResource Include="Fixtures/RightPrecontactEntry179180.tsv" LogicalName="ARL.Contracts.RightPrecontactEntry179180" />
     <Compile Include="../Physics/RightFootPrecontact.EntryAudit.cs" Link="Production/RightFootPrecontact.EntryAudit.cs" />
+    <Compile Include="../Physics/RightFootPrecontact.AdjacentEntry.cs" Link="Production/RightFootPrecontact.AdjacentEntry.cs" />
+    <Compile Include="../Physics/FootStanceOnlyAuthorizedContactLifecycle.IssuedCrossing.cs" Link="Production/FootStanceOnlyAuthorizedContactLifecycle.IssuedCrossing.cs" />
+    <Compile Include="../Physics/RightFootPrecontact.ZeroCrossing.cs" Link="Production/RightFootPrecontact.ZeroCrossing.cs" />
     <Compile Include="../Physics/RightFootPrecontact.cs" Link="Production/RightFootPrecontact.cs" />
     <Compile Include="../Physics/RightFootPrecontact.Expiry.cs" Link="Production/RightFootPrecontact.Expiry.cs" />
     <Compile Include="../Physics/RightFootPrecontact.Rising.cs" Link="Production/RightFootPrecontact.Rising.cs" />
     <Compile Include="../Physics/RightAnkleLandingSequence.cs" Link="Production/RightAnkleLandingSequence.cs" />
-    <Compile Include="../Physics/RightFootLandingWindow.cs" Link="Production/RightFootLandingWindow.cs" />
     <Compile Include="../Physics/RightFootTorqueForecast.cs" Link="Production/RightFootTorqueForecast.cs" />
-    <Compile Include="../Physics/RightFootForecastWindow.cs" Link="Production/RightFootForecastWindow.cs" />
     <Compile Include="../Physics/RightThighTracking.cs" Link="Production/RightThighTracking.cs" />
-    <Compile Include="../Physics/RightThighWindow.cs" Link="Production/RightThighWindow.cs" />
-    <Compile Include="../Physics/LandingEventHistory.KneePivot.cs" Link="Production/LandingEventHistory.KneePivot.cs" />
-    <Compile Include="../Physics/RightAnkleProbe.cs" Link="Production/RightAnkleProbe.cs" />
-    <Compile Include="../Physics/RightAnkleWindow.cs" Link="Production/RightAnkleWindow.cs" />
     <Compile Include="../Physics/ParentHeightProbe.cs" Link="Production/ParentHeightProbe.cs" />
-    <Compile Include="../Physics/EarlyLandingWindow.cs" Link="Production/EarlyLandingWindow.cs" />
     <Compile Include="../Physics/SwingKneeCandidate.cs" Link="Production/SwingKneeCandidate.cs" />
     <Compile Include="../Physics/LandingEventHistory.cs" Link="Production/LandingEventHistory.cs" />
     <Compile Include="../Physics/LandingWindowOutcomes.cs" Link="Production/LandingWindowOutcomes.cs" />
@@ -65,6 +180,49 @@
     <Compile Include="../Model/HipJoinPose.cs" Link="Production/HipJoinPose.cs" />
     <Compile Include="../Model/PelvisParentFrame.cs" Link="Production/PelvisParentFrame.cs" />
     <Compile Include="../Physics/FootContactGeometryLimits.cs" Link="Production/FootContactGeometryLimits.cs" />
+    <Compile Include="../Physics/RightReleaseVerticalTrace.cs" Link="Production/RightReleaseVerticalTrace.cs" />
+    <Compile Include="../Physics/RightApproachAnklePreparation.cs" Link="Production/RightApproachAnklePreparation.cs" />
+    <EmbeddedResource Include="Fixtures/RightFreeCrossing239.tsv" LogicalName="ARL.Contracts.RightFreeCrossing239" />
+    <EmbeddedResource Include="Fixtures/RightShinLanding238.tsv" LogicalName="ARL.Contracts.RightShinLanding238" />
+    <Compile Include="../Physics/RightLandingSpeedReplay.Shin.cs" Link="Production/RightLandingSpeedReplay.Shin.cs" />
+    <Compile Include="../Physics/RightFloorDwellAudit.cs" Link="Production/RightFloorDwellAudit.cs" />
+    <Compile Include="../Physics/RightFloorDwellAudit.Replay.cs" Link="Production/RightFloorDwellAudit.Replay.cs" />
+    <EmbeddedResource Include="Fixtures/RightFloorDwell240.tsv" LogicalName="ARL.Contracts.RightFloorDwell240" />
+    <EmbeddedResource Include="Fixtures/RightFloorDwell241.tsv" LogicalName="ARL.Contracts.RightFloorDwell241" />
+    <Compile Include="../Physics/RightFreeCrossingAudit.cs" Link="Production/RightFreeCrossingAudit.cs" />
+    <Compile Include="../Physics/RightShinLandingBudget.cs" Link="Production/RightShinLandingBudget.cs" />
+    <EmbeddedResource Include="Fixtures/RightLandingSpeed237.tsv" LogicalName="ARL.Contracts.RightLandingSpeed237" />
+    <Compile Include="../Physics/RightLandingSpeedReplay.cs" Link="Production/RightLandingSpeedReplay.cs" />
+    <Compile Include="../Physics/RightLandingSpeedReplay.Report.cs" Link="Production/RightLandingSpeedReplay.Report.cs" />
+    <Compile Include="../Physics/RightLandingSpeedReplay.Solve.cs" Link="Production/RightLandingSpeedReplay.Solve.cs" />
+    <Compile Include="../Physics/RightLandingCoordination.cs" Link="Production/RightLandingCoordination.cs" />
+    <Compile Include="../Physics/RightPreLatchReplay.Load.cs" Link="Production/RightPreLatchReplay.Load.cs" />
+    <Compile Include="../Physics/RightPreLatchReplay.cs" Link="Production/RightPreLatchReplay.cs" />
+    <Compile Include="../Physics/RightPostPrecontactAudit.MissPreparation.cs" Link="Production/RightPostPrecontactAudit.MissPreparation.cs" />
+    <Compile Include="../Physics/RightPostPrecontactAudit.PoseLead.cs" Link="Production/RightPostPrecontactAudit.PoseLead.cs" />
+    <Compile Include="../Physics/RightShoeLoadFollow.cs" Link="Production/RightShoeLoadFollow.cs" />
+    <Compile Include="../Physics/RightPostPrecontactAudit.Falling.cs" Link="Production/RightPostPrecontactAudit.Falling.cs" />
+    <Compile Include="../Physics/RightLandingChainHeight.cs" Link="Production/RightLandingChainHeight.cs" />
+    <Compile Include="../Physics/RightFreeHeightHistory.cs" Link="Production/RightFreeHeightHistory.cs" />
+    <Compile Include="../Physics/RightPostPrecontactAudit.StrongApproach.cs" Link="Production/RightPostPrecontactAudit.StrongApproach.cs" />
+    <Compile Include="../Physics/RightPostPrecontactAudit.cs" Link="Production/RightPostPrecontactAudit.cs" />
+    <Compile Include="../Physics/RightPostPrecontactAudit.Report.cs" Link="Production/RightPostPrecontactAudit.Report.cs" />
+    <Compile Include="../Physics/RightPostPrecontactReplay.cs" Link="Production/RightPostPrecontactReplay.cs" />
+    <Compile Include="../Physics/RightReleasePoseBudget.cs" Link="Production/RightReleasePoseBudget.cs" />
+    <Compile Include="../Physics/RightReleaseShoeRotation.cs" Link="Production/RightReleaseShoeRotation.cs" />
+    <Compile Include="../Physics/RightReleaseIssuedSequence.cs" Link="Production/RightReleaseIssuedSequence.cs" />
+    <Compile Include="../Physics/RightReleaseIssuedSequence.Frame.cs" Link="Production/RightReleaseIssuedSequence.Frame.cs" />
+    <Compile Include="../Physics/RightReleaseIssuedSequence.Report.cs" Link="Production/RightReleaseIssuedSequence.Report.cs" />
+    <Compile Include="../Physics/RightReleaseQualification.cs" Link="Production/RightReleaseQualification.cs" />
+    <Compile Include="../Physics/RightReleaseQualification.Angle.cs" Link="Production/RightReleaseQualification.Angle.cs" />
+    <Compile Include="../Physics/RightReleaseQualification.Report.cs" Link="Production/RightReleaseQualification.Report.cs" />
+    <Compile Include="../Physics/RightSupportInterval.Qualification.cs" Link="Production/RightSupportInterval.Qualification.cs" />
+    <Compile Include="../Physics/RightReleaseDescent.cs" Link="Production/RightReleaseDescent.cs" />
+    <Compile Include="../Physics/RightReleaseDescent.Report.cs" Link="Production/RightReleaseDescent.Report.cs" />
+    <Compile Include="../Physics/RightReleaseHeightReplay.cs" Link="Production/RightReleaseHeightReplay.cs" />
+    <Compile Include="../Physics/RightReleaseHeightReplay.Boundary.cs" Link="Production/RightReleaseHeightReplay.Boundary.cs" />
+    <Compile Include="../Physics/RightSupportInterval.cs" Link="Production/RightSupportInterval.cs" />
+    <Compile Include="../Physics/RightSupportInterval.Source.cs" Link="Production/RightSupportInterval.Source.cs" />
     <Compile Include="../Physics/FootTransitionMotion.cs" Link="Production/FootTransitionMotion.cs" />
     <Compile Include="../Physics/TurnHandoffTrajectory.cs" Link="Production/TurnHandoffTrajectory.cs" />
     <EmbeddedResource Include="Fixtures/TurnHeightAnchors179.tsv" LogicalName="ARL.Contracts.TurnHeightAnchors179" />
@@ -140,6 +298,7 @@
     <Compile Include="../Model/KneeFootGroundInput.cs" Link="Production/KneeFootGroundInput.cs" />
     <Compile Include="../Physics/FootAnkleProxyFoundation.KneeGround.cs" Link="Production/FootAnkleProxyFoundation.KneeGround.cs" />
     <Compile Include="../Physics/FootAnkleProxyFoundation.ReferenceInput.cs" Link="Production/FootAnkleProxyFoundation.ReferenceInput.cs" />
+    <Compile Include="../Physics/BilateralLegCoordinator.HipControllers.cs" Link="Production/BilateralLegCoordinator.HipControllers.cs" />
     <Compile Include="../Physics/BilateralLegCoordinator.DynamicContactBoundary.cs" Link="Production/BilateralLegCoordinator.DynamicContactBoundary.cs" />
     <Compile Include="../Model/DynamicContactBoundaryIssue.cs" Link="Production/DynamicContactBoundaryIssue.cs" />
     <Compile Include="../Physics/SingleLegShadowChain.KneeReference.cs" Link="Production/SingleLegShadowChain.KneeReference.cs" />

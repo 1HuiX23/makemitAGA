@@ -20,7 +20,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 LastCompletedControlFixedSequence != local || _gameNativeGaitPhase.CurrentPhaseFixed != local || _gameNativeGaitPhase.State == FootGameNativeLocomotionPhaseObserver.StateUnknown ||
                 _supportSurface == null || !_supportSurface.MainRoomBox) return default;
             int floor = _supportSurface.SelectedId;
-            bool active = FormalStanceContactActive, pre = life.Precontact.Physical;
+            bool active = FormalStanceContactActive, pre = life.UnloadedCollider;
             if ((_formalBeforePulse && _pulsePriorFloor != floor) || ((active || pre) &&
                 _contactShadow.AuthorizedColliderId != floor) || (_report.PhysicalGroundContactPossible != (active || pre))) return default;
             var foot = new LandingPulseWindow.Foot { Step=step, Local=local, Source=_report.RuntimeSourceContext,

@@ -26,6 +26,39 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             return true;
         }
 
+        private bool ReleasedShoeUnloaded => LeftFootReleaseForecast.UnloadedFoot(
+            FormalStanceContactActive || _contactShadow.Active,_collider.enabled,_body.useGravity,
+            _stanceFootNativeGravity.CurrentApplied,_report.StanceFootNativeGravityCurrentScheduledFixed,
+            ExactAuthorizedStanceSupportLoadEligible);
+
+        // All native shoe selectors have finished for this PRE. Later right-shoe amendments
+        // require a formal collider. Preserve the native controller and the older trace on a read fault.
+        private LandingFootTraction.Input ReadReleasedShoeCommand(int local)
+        {
+            try
+            {
+                if (!ReleasedShoeUnloaded ||
+                    !_report.AnkleConstraintCurrentDynamic || _ankleConstraint.CharacterJointArm || !_ankleDrive.DynamicActive ||
+                    _body.isKinematic || _body.constraints!=RigidbodyConstraints.None) return default;
+                var tether = _ankleConstraint.CurrentSequenceTether;
+                if (tether.IssuedLocal!=local) return default;
+                return new LandingFootTraction.Input { Tether=tether,Drag=_body.drag,Applied=_report.AnkleConstraintCurrentAppliedAccelerationWorld };
+            }
+            catch { return default; }
+        }
+
+        // Physical facts for the submitted PRE, independent of whether a reference replay is still active.
+        private RightReleaseDescent.ShoeReading ReadDescentShoe(float lowestLeverY)
+        {
+            try
+            {
+                bool free=ReleasedShoeUnloaded
+                    && !_body.isKinematic && _body.constraints==RigidbodyConstraints.None;
+                return new RightReleaseDescent.ShoeReading(_lowerBody.GetInstanceID(),lowestLeverY,_lowerBody.worldCenterOfMass.y,free);
+            }
+            catch { return default; }
+        }
+
         private int TransitionSide => _report.Side == "LEFT" ? 0 : _report.Side == "RIGHT" ? 1 : -1;
 
         private void CaptureTransitionSource(BilateralFootTransitionTrace trace, SourceStepContext source, Vector3 foot, Quaternion sourceRotation)
@@ -36,27 +69,72 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 int side = TransitionSide;
                 if (side < 0 || _targetRoot == null) { trace.Fault(); return; }
                 var visual = default(FootTransitionSource.RenderPose);
+                var animationBox = default(RightSupportInterval.SourceBox);
                 try
                 {
                     var pose = _footObject.transform;
                     var scale = pose.lossyScale;
                     if (scale.x > 0f && scale.y > 0f && scale.z > 0f)
                     {
+                        if (side == 1)
+                            animationBox = new RightSupportInterval.SourceBox(sourceRotation,
+                                Vector3.Scale(_report.ColliderCenterLocal,scale), Vector3.Scale(_report.ColliderSizeLocal,scale)*.5f);
                         var bottom = _report.ColliderCenterLocal-Vector3.up*(_report.ColliderSizeLocal.y*.5f);
                         visual = FootTransitionSource.RenderPose.Capture(foot,sourceRotation,pose.position,pose.rotation,
                             Vector3.Scale(_footAnkleAnchorLocal,scale),Vector3.Scale(bottom,scale));
                     }
                 }
                 catch { } // Missing visible pose leaves the independent Render derivative usable.
-                trace.Source(side).Observe(source, _targetRoot.GetInstanceID(), _targetRoot.position, _targetRoot.rotation, foot, visual);
+                trace.Source(side).Observe(source, _targetRoot.GetInstanceID(), _targetRoot.position, _targetRoot.rotation, foot, visual, animationBox);
             }
             catch { trace.Fault(); }
         }
 
+        private RightReleaseVerticalTrace.Sample ReadVerticalSample(in Trace.Tick t,Vector3 lowerPointVelocity,
+            in FootStanceOnlyAuthorizedContactLifecycle.EntryContext entry)
+        {
+            try
+            {
+                var f=t.IssuedShoe;
+                bool captured=f?.Geometry==true;
+                bool motion=entry.FixedSequence==t.Local && entry.MotionValid;
+                float com=captured ? f.Pose.Com.y : motion ? entry.Center.y : _body.worldCenterOfMass.y;
+                float vy=captured ? f.Pose.Velocity.y : motion ? entry.Velocity.y : _body.velocity.y;
+                float shin=captured ? f.LowerCom.y : _lowerBody.worldCenterOfMass.y;
+                int lower=t.DescentShoe.Known ? t.DescentShoe.LowerBody : _lowerBody.GetInstanceID();
+                return new RightReleaseVerticalTrace.Sample { Lower=lower,ComY=com,Vy=vy,LowerComY=shin,LowerAnkleVy=lowerPointVelocity.y,
+                    Known=lower!=0 && float.IsFinite(com) && float.IsFinite(vy) && float.IsFinite(shin) && float.IsFinite(lowerPointVelocity.y),
+                    Command=_ankleConstraint.ReadVerticalTether(t.Local) };
+            }
+            catch { return default; }
+        }
+
+        private RightLandingCoordination.Input ReadCoordination(in Trace.Tick t,in LegTurnStepEvidence leg,
+            Quaternion rotation,Vector3 angularVelocity,float shinVy,Vector3 gaitUp)
+        {
+            var data=new RightLandingCoordination.Input { Rotation=rotation, Angular=angularVelocity, ShinVy=shinVy, Up=gaitUp.normalized,
+                Gate=_loadAdmission.Matches(t.Step,t.Local), Ready=_loadAdmission.CurrentReady };
+            try
+            {
+                data.Lower=t.DescentShoe.Known ? t.DescentShoe.LowerBody :
+                    t.RightControlLower!=0 ? t.RightControlLower : _lowerBody.GetInstanceID();
+                var a=leg.MeasuredAnchors;
+                if (leg.HasChainAnchors(t.Step,t.Source.Clock,t.Local,t.Body,data.Lower))
+                {
+                    data.KneeDelta=a.LowerKnee-a.UpperKnee;
+                    data.HipGap=leg.MeasuredHipDelta.magnitude;
+                    data.Upper=leg.CommittedUpperId; data.Parent=leg.ChainParentId;
+                    data.Joints=IsFinite(data.KneeDelta) && float.IsFinite(data.HipGap);
+                }
+            }
+            catch { } // Missing optional native evidence must not cut either foot's existing trace.
+            return data;
+        }
+
         private void CaptureTransitionStep(BilateralFootTransitionTrace trace, in PhysicsStepContext step, int local,
             bool fresh, int held, float age, bool was, int priorFloor, Vector3 foot, Vector3 lower, Vector3 velocity,
-            Quaternion rotation, in LegTurnStepEvidence leg, in FootStanceOnlyAuthorizedContactLifecycle.EntryContext entry,
-            Quaternion releaseControl)
+            Quaternion rotation, Quaternion lowerRotation, Vector3 lowerPointVelocity, in LegTurnStepEvidence leg, in FootStanceOnlyAuthorizedContactLifecycle.EntryContext entry,
+            Quaternion releaseControl,Vector3 gaitReferenceUp)
         {
             using var cost = LandingObservationTiming.Run.Measure(LandingObservationTiming.Stage.FootTransitionPair);
             try
@@ -82,7 +160,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 var arm = FootTransitionSource.LowestLever(rotation,center,half);
                 var target = _sampledFootPosition + _sampledFootRotation * Vector3.Scale(_footAnkleAnchorLocal,scale);
                 bool active = FormalStanceContactActive;
-                int eventFloor = active || lifecycle.Precontact.Physical ? _contactShadow.AuthorizedColliderId : 0;
+                int eventFloor = active || lifecycle.UnloadedCollider ? _contactShadow.AuthorizedColliderId : 0;
                 if (lifecycle.FirstMissThisStep && !active)
                 {
                     var g = lifecycle.DiagnosticEntryGeometry;
@@ -96,17 +174,18 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 bool references = !was && geometry.Valid && geometry.ReferencesValid &&
                     !geometry.DiagnosticSelectedBox && geometry.SupportId == _supportSurface.SelectedId &&
                     float.IsFinite(geometry.SourceMinClearance) && float.IsFinite(geometry.ControlMinClearance);
+                var angularVelocity = _body.angularVelocity;
                 t = new BilateralFootTransitionTrace.Tick {
                     Step=step, Local=local, Source=source, Held=held, Fresh=fresh, Age=age, Body=_body.GetInstanceID(),
                     Floor=_supportSurface.SelectedId, PriorFloor=priorFloor, EventFloor=eventFloor, Was=was, Active=active,
                     Entry=lifecycle.EntrySample, NativeDepthLatch=lifecycle.FirstMissDepthFixed,
-                    Precontact=lifecycle.Precontact.Physical, Ordinary=lifecycle.OrdinaryEnabledThisStep, Miss=lifecycle.FirstMissThisStep,
+                    Precontact=lifecycle.UnloadedCollider, Ordinary=lifecycle.OrdinaryEnabledThisStep, Miss=lifecycle.FirstMissThisStep,
                     Recovery=lifecycle.RecoveryEnabledThisStep, PendingMiss=lifecycle.MissInProgress,
                     Gait=gait, Phase=LandingPhase(_gameNativeGaitPhase.State), Motion=legId ? leg.SourcePhase : null,
                     ReleaseReason=was && !active ? _report.StanceContactLifecycleLastReason : null,
                     Foot=foot, Lower=lower, Target=target, Velocity=velocity,
                     Sole=foot+rotation*baseLocal, SourceSole=target+_sampledFootRotation*baseLocal,
-                    CornerVelocity=velocity+Vector3.Cross(_body.angularVelocity,arm),
+                    CornerVelocity=velocity+Vector3.Cross(angularVelocity,arm),
                     Inside=FootBoxGeometry.Inside(foot,rotation,center,half,floorCenter,floorHalf),
                     BoxMin=FootBoxGeometry.Minimum(foot,rotation,center,half)-(floorCenter.y+floorHalf.y),
                     EntryReferenceValid=references, SourceMin=geometry.SourceMinClearance, ControlMin=geometry.ControlMinClearance,
@@ -117,28 +196,69 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     // For a qualified entry reuse the eight-corner native receipt. Weak STANCE and
                     // the release itself can lack that receipt. Project the same held source and selected
                     // control onto the current selected plane, marking the provenance separately from identity.
+                    bool currentPose=entry.FixedSequence==local && entry.ReferencesValid;
+                    bool released=t.Released && t.ReleaseReason=="RELEASE_ON_STRONG_STANCE_EXIT";
+                    t.RightOpenDepth=lifecycle.CurrentDepthLatch;
+                    t.RightPrecontactOrigin=lifecycle.Precontact.ActiveOrigin;
+                    t.RightCloseReason=lifecycle.Precontact.ClosedOn(step,local,out t.RightCloseOrigin);
+                    t.RightTimeoutOrigin=t.RightCloseReason==RightFootPrecontact.End.Timeout ? t.RightCloseOrigin : 0;
+                    bool freeSegment=released || trace.WantsFreeSegment || t.RightCloseOrigin>0;
+                    bool freeMoving=RightFreeCrossingAudit.Moving(t.Motion) && !active && !t.Precontact;
+                    bool crossing=trace.WantsCrossingFrame;
+                    t.RightHoldKnown=lifecycle.TryReadEntryHold(local,t.Floor,out t.RightEntryHoldSeconds);
+                    bool fullSequence=freeSegment || trace.WantsIssuedShoe || (trace.WantsDwellCapture && !active && !t.Precontact);
+                    bool sequence=fullSequence || freeMoving || (trace.WantsCrossingDetail && !active && !t.Precontact);
+                    bool qualification=released || trace.WantsReleaseQualification;
+                    if (crossing || t.Motion=="STEADY" || was || currentPose || trace.WantsReleasedShoeGeometry || qualification || sequence || trace.WantsReleaseControlBody)
+                    {
+                        // Save the selected pose even when an entry receipt rejects this PRE.
+                        // This independent plane projection can explain a missing native reference.
+                        t.RightPose = new Trace.SelectedPose { Source=_sampledFootRotation,
+                            Control=!was && currentPose ? entry.ControlRotation : releaseControl,
+                            Center=center, Half=half, PlaneTop=floorCenter.y+floorHalf.y };
+                    }
+                    if (trace.WantsReleasedShoeGeometry || qualification || sequence)
+                        t.DescentShoe=ReadDescentShoe(arm.y);
+                    else if (trace.WantsReleaseControlBody)
+                    {
+                        // A closed replay needs only identity until the next real ledger entry.
+                        try { t.RightControlLower=_lowerBody.GetInstanceID(); } catch { t.RightControlLower=0; }
+                    }
                     if (references)
                     {
                         t.RightEntryMin = geometry.MinClearance;
                         t.RightReference = BilateralFootTransitionTrace.Reference.Entry;
                     }
-                    else if (was || (entry.FixedSequence == local && entry.ReferencesValid))
+                    else if (was || currentPose) t.RightReference = Trace.Reference.SelectedPlane;
+                    bool legacyCommand=released || trace.WantsReleasedShoeCommand;
+                    if ((legacyCommand || qualification) && !t.Active && !t.Precontact)
                     {
-                        // Keep just the same-solve inputs on active and weak-stance steps. Only an
-                        // observed release window projects them, including the immediately preceding step.
-                        t.RightPose = new Trace.SelectedPose { Source = _sampledFootRotation,
-                            Control = was ? releaseControl : entry.ControlRotation, Center = center, Half = half,
-                            PlaneTop = floorCenter.y + floorHalf.y };
-                        t.RightReference = Trace.Reference.SelectedPlane;
+                        t.QualificationOnlyCommand=!legacyCommand;
+                        t.ReleasedShoeCommand=ReadReleasedShoeCommand(local);
                     }
+                    t.RightFloorCenter = floorCenter;
+                    t.RightFloorHalf = floorHalf;
+                    t.RightPredicted = geometry.Valid && geometry.MotionValid && !geometry.DiagnosticSelectedBox &&
+                        geometry.SupportId == t.Floor ? geometry.PredictedMinClearance : float.NaN;
+                    t.RightPredictionKnown = float.IsFinite(t.RightPredicted);
+                    t.RightIdentity = _contactIdentity.CurrentReading;
                     t.QualifiedIdentity = _report.ContactIdentityCurrentQualified &&
                         _report.ContactIdentityCurrentColliderInstanceId == t.Floor;
+                    bool angle=released || trace.WantsReleaseAngle;
+                    if (angle || sequence) ReadReleaseMotion(ref t,rotation,lowerRotation,angle,sequence,translationOnly:!fullSequence && !angle);
+                    if ((freeSegment || freeMoving || crossing) && t.IssuedShoe?.Predicted==true)
+                        t.IssuedShoe.Motion.Tether=_ankleConstraint.CurrentSequenceTether;
+                    if (freeSegment)
+                        t.ChainHeight=RightLandingChainHeight.Capture(t,rotation,lowerRotation,leg.RightHeightInput);
+                    if (t.Motion=="STEADY" || freeMoving || crossing)
+                        t.Coordination=ReadCoordination(t,leg,rotation,angularVelocity,lowerPointVelocity.y,gaitReferenceUp);
+                    if (active || sequence || crossing) t.Vertical=ReadVerticalSample(t,lowerPointVelocity,entry);
                 }
                 if (side == 0 && trace.WantsLeftHeight && legId && leg.Matches(step, local))
                     t.Height = LandingHeightBreakdown.Capture(t, leg.LandingInput, geometry.LandingPath, leg.ReceiverNormalResponse,
                         geometry.LandingGoal, _sampledFootRotation,
                         center, half, floorCenter.y + floorHalf.y);
-                trace.Submit(side,t);
+                SubmitTransitionStep(trace, side, t);
             }
             catch { trace.Fault(); }
         }

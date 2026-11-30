@@ -209,23 +209,34 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
                 _proxy.SetTrace(true);
                 if (_pelvisWithLegs) _legChain.SetTrace(true);
             }
-            public string QuiesceAndCapture(bool started, string header, StringBuilder cleanup)
+            public string QuiesceAndCapture(bool started, string header, StringBuilder cleanup, PelvisStopTiming timing)
             {
                 StopTraceOwners(_proxy != null && _proxy.TraceEnabled,
                     _pelvisWithLegs && _legChain != null && _legChain.TraceEnabled, "PELVIS_TRACE_FINALIZE_FAILED");
-                string recovery = _proxy?.TorsoRecoverySummary ?? "TORSO_RECOVERY=UNAVAILABLE";
-                string legs = _pelvisWithLegs ? CaptureDynamicLegResult(started) : "legsFeet=NOT_BUILT";
+                string recovery, legs;
+                long stamp = timing.Stamp();
+                try
+                {
+                    recovery = _proxy?.TorsoRecoverySummary ?? "TORSO_RECOVERY=UNAVAILABLE";
+                    legs = _pelvisWithLegs ? CaptureDynamicLegResult(started) : "legsFeet=NOT_BUILT";
+                }
+                finally { timing.AddCaptureText(stamp); }
                 if (_legChain != null) cleanup.AppendLine(_legChain.SetDrive(false));
                 if (_proxy != null) cleanup.AppendLine(_proxy.QuiescePelvisReceiverPreserveTrace());
                 string native = "<no-native>";
                 bool nativeReadback = _proxy != null && _proxy.TryGetPelvisReceiverNativeState(out native);
                 bool ready = started && _proxy != null && _proxy.PelvisReceiver.ExposureReady && nativeReadback;
-                return (started ? "resultScope=COMPLETED_RUN" : "resultScope=REJECTED_SETUP") + " | " + header +
-                    " | RECEIVER_EXPOSURE_DATASET_READY=" + ready + " | RECEIVER_TRACKING_DATASET_READY=" +
-                    (ready && _proxy.PelvisReceiver.TrackingComplete) + " | scope=" + Scope + " | HipReaction=" + (PelvisRunScopes.HasHipCoupling(_pelvisScope) ? "TRANSLATION_AT_HIP_ANCHORS" : "NOT_ROUTED") + " | hipAngularControllerReaction=" + PelvisDynamicReceiverIsolation.HipReactionName(_proxy == null ? null : _proxy.PelvisReceiverControl.Arm) + " | torsoGravity=OFF\n" +
-                    "PELVIS_LEG_REFERENCE_DATASET_READY=" + (ready && _proxy.PelvisReceiver.ParentReferenceReady) + " | scope=VIRTUAL_BILATERAL_HIP_REFERENCE_ONLY\n" +
-                    (_proxy?.PelvisReceiver?.GetDetails() ?? "<no-receiver>") + "\n" + native +
-                    "\n" + recovery + "\n[TORSO_AT_FINALIZE]\n" + (_proxy?.Report?.GetConsoleSummary() ?? "<not-built>") + "\n" + legs;
+                stamp = timing.Stamp();
+                try
+                {
+                    return (started ? "resultScope=COMPLETED_RUN" : "resultScope=REJECTED_SETUP") + " | " + header +
+                        " | RECEIVER_EXPOSURE_DATASET_READY=" + ready + " | RECEIVER_TRACKING_DATASET_READY=" +
+                        (ready && _proxy.PelvisReceiver.TrackingComplete) + " | scope=" + Scope + " | HipReaction=" + (PelvisRunScopes.HasHipCoupling(_pelvisScope) ? "TRANSLATION_AT_HIP_ANCHORS" : "NOT_ROUTED") + " | hipAngularControllerReaction=" + PelvisDynamicReceiverIsolation.HipReactionName(_proxy == null ? null : _proxy.PelvisReceiverControl.Arm) + " | torsoGravity=OFF\n" +
+                        "PELVIS_LEG_REFERENCE_DATASET_READY=" + (ready && _proxy.PelvisReceiver.ParentReferenceReady) + " | scope=VIRTUAL_BILATERAL_HIP_REFERENCE_ONLY\n" +
+                        (_proxy?.PelvisReceiver?.GetDetails() ?? "<no-receiver>") + "\n" + native +
+                        "\n" + recovery + "\n[TORSO_AT_FINALIZE]\n" + (_proxy?.Report?.GetConsoleSummary() ?? "<not-built>") + "\n" + legs;
+                }
+                finally { timing.AddCaptureText(stamp); }
             }
             private static string CaptureDynamicLegResult(bool started)
             {
@@ -256,14 +267,15 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             public string Notice() => _automaticStop.Status();
             public void BeginNoticeSession(string stopCommand) { _automaticStop.BeginDriveSession(stopCommand); }
             public void AutomaticStop(string reason) { RecordAutomaticStop("PELVIS_BUNDLE", reason); }
-            public void Emit(string text, bool warning, bool deferred)
+            public void Emit(string text, bool warning, bool deferred, PelvisStopTiming timing=null)
             {
-                if (deferred) _deferredCompletedOutput = text;
+                if (deferred) _completedOutput.Enqueue(text, timing);
+                else if (timing!=null) DeferredStopOutput.Write(text, timing, _logger==null ? null : _logger.LogInfo);
                 else if (warning) _logger?.LogWarning(text);
                 else _logger?.LogInfo(text);
             }
             public void ShowStatus(string text) { try { ActiveRagdollConsolePatch.TryPrintGame(text); } catch { } }
-            public void WriteReports() { WriteAllReports(); }
+            public bool WriteReports(PelvisStopTiming timing,string expectedSnapshot) => WriteAllReports(timing,expectedSnapshot);
         }
 
     }

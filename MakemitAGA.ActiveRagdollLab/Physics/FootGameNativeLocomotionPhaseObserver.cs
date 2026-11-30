@@ -36,7 +36,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal const float StanceMaxNormalSpeed = FootGaitEvidence.StanceNormal;
         internal const float SwingMinTangentialSpeed = FootGaitEvidence.SwingTangent;
         internal const float SwingMinNormalSpeed = FootGaitEvidence.SwingNormal;
-        internal const float PhaseConfirmSeconds = 0.050f;
+        internal const float PhaseConfirmSeconds = FootGaitEvidence.PhaseConfirmSeconds;
         internal const int MinTraceSamples = 180;
         internal const int MinStanceSamples = 30;
         internal const int MinSwingSamples = 10;

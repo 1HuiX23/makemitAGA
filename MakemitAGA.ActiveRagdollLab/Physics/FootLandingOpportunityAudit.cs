@@ -9,7 +9,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
     // V142 observes every inactive pre-lifecycle sample, including unadopted
     // preparation. Criteria below are diagnostic screens, NEVER contact permission.
     // No native read, second clock, force, collider operation or per-step formatting.
-    internal sealed class FootLandingOpportunityAudit
+    internal sealed partial class FootLandingOpportunityAudit
     {
         internal enum Phase { Unknown, Stance, Approach, Swing, Lift }
         internal enum SourceKind { Unknown, Idle, Motion }
@@ -19,7 +19,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             FivePoint=32, Identity=64, Height=128, Descending=256, Projection=512
         }
         internal const float MinPositive=.001f, MaxPositive=.025f, MinDescending=.006f;
-        internal struct Sample
+        internal partial struct Sample
         {
             internal PhysicsStepContext Step;
             internal SourceStepContext Source;
@@ -30,22 +30,13 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             internal int PrecontactOrigin;
             internal string FootSide;
             internal bool FirstMiss, MissInProgress, OrdinaryEnabled, RecoveryEnabled;
-            internal int DepthLatchFixed;
-            internal EarlyLandingWindow.Foot EarlyFoot;
-            internal EarlyLandingWindow.Signal EarlySignal;
-            internal int EarlyOrigin;
-            internal SwingKneeCandidate.Result SwingCandidate;
+            internal int DepthLatchFixed, CurrentDepthLatch;
             internal bool GeometryValid, MotionValid, TrackingValid, ParentValid;
             internal bool FullFootprint, SelectedBoxFallback;
             internal Vector3 FloorCenter, FloorHalf;
             internal float Min, PredictedMin, CornerVelocity, AnchorGap, SourceAge;
             internal float RawMin, ControlMin, AnkleDeltaY, RelativeErrorDegrees;
             internal float RawHipY, ReferenceHipY, ActualHipY;
-            internal bool ParentHeightMeasured, ParentHeightRequested;
-            internal int RightWarningOrigin;
-            internal bool RightLandingObserved;
-            internal RightFootLandingWindow.Readback RightLandingRead;
-            internal RightThighWindow.Signal RightThigh;
             internal string SourcePhase;
             internal bool BoxReferencesValid, KneeHeightsValid, AnkleHeightsValid;
             internal Vector3 KneeHeights, AnkleHeights;
@@ -184,7 +175,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             WasActive = true, NowActive = nowActive
         });
 
-        internal void Observe(in Sample s, bool history = false, in RightKneePivot.Frame pivot = default)
+        internal void Observe(in Sample s, bool history = false)
         {
             if(_sealed)return;
             if(!s.ClockValid || (int)s.Gait<0 || (int)s.Gait>4 || (int)s.SourceMotion<0 || (int)s.SourceMotion>2)
@@ -210,7 +201,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             if (newSwing) { _screened.End(false); _strong.End(false); }
             _screened.Add(r==Rejection.None,continuous,s.Step.Dt);
             _strong.Add(r==Rejection.None&&s.StrongLanding,continuous,s.Step.Dt);
-            _links.Observe(s, r==Rejection.None, sameSurface, newSwing, history, r, pivot);
+            _links.Observe(s, r==Rejection.None, sameSurface, newSwing, history, r);
             if(s.StrongLanding)
             {
                 if(!consecutive)_leftCensoredStrong++;

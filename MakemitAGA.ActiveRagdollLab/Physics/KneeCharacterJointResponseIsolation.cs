@@ -23,8 +23,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal const string ExperimentalArm = "B_V076_NO_KNEE_CHARACTERJOINT_TRANSLATION_ONLY_TETHER";
 
         // Fixed causal-isolation constants; intentionally not profile knobs.
-        internal const float TetherPositionSpring = 400f;
-        internal const float TetherVelocityDamper = 40f;
+        internal const float TetherPositionSpring = KneeSupportNormalFeedback.PositionSpring;
+        internal const float TetherVelocityDamper = KneeSupportNormalFeedback.VelocityDamper;
         internal const float TetherMaxAcceleration = 60f;
         internal const float TetherAnchorValidityMeters = 0.03f;
 
@@ -56,7 +56,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private float _peakAnchorError;
         private float _peakVelocityError;
         private float _peakRawAcceleration;
-        private float _peakAppliedAcceleration;
+        private float _peakAppliedAcceleration, _peakBeforeTether;
         private bool _currentClamped;
         // Original v0.3.3 safety taps store the computed tether vectors. V04430 B also consumes
         // the prepared error/raw snapshots once, after current lifecycle and before its native write.
@@ -204,6 +204,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             if (!deferForce)
             {
                 _peakRawAcceleration = Mathf.Max(_peakRawAcceleration, _currentRawAcceleration);
+                _peakBeforeTether = _peakAppliedAcceleration;
                 _peakAppliedAcceleration = Mathf.Max(_peakAppliedAcceleration, _currentAppliedAcceleration);
             }
             if (_currentAnchorError > TetherAnchorValidityMeters)
@@ -229,13 +230,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         // Keep the original tangential raw command and the same total 60 m/s^2 vector cap.
         internal static Vector3 SupportNormalRaw(Vector3 baselineRaw, Vector3 positionError,
             Vector3 velocityError, Vector3 unitNormal, float lowerMass, float upperMass)
-        {
-            float lowerShare = 1f / (1f + lowerMass / upperMass);
-            float relativePd = Vector3.Dot(positionError * TetherPositionSpring +
-                velocityError * TetherVelocityDamper, unitNormal);
-            return baselineRaw - Vector3.Dot(baselineRaw, unitNormal) * unitNormal +
-                (lowerShare * relativePd) * unitNormal;
-        }
+            => KneeSupportNormalFeedback.Raw(baselineRaw, positionError, velocityError, unitNormal, lowerMass, upperMass);
 
         internal bool ApplyDeferredTranslationOnlyTether(Rigidbody upper, Rigidbody lower,
             bool exactAuthorizedStance, bool zeroFriction, Vector3 supportNormal, SingleLegChainReport report)
@@ -270,12 +265,36 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _currentAppliedAcceleration = applied.magnitude;
             _currentClamped = clamped;
             _peakRawAcceleration = Mathf.Max(_peakRawAcceleration, magnitude);
+            _peakBeforeTether = _peakAppliedAcceleration;
             _peakAppliedAcceleration = Mathf.Max(_peakAppliedAcceleration, _currentAppliedAcceleration);
             _lastEvidence = "step=" + _steps + "/normalReducedMassPd=" + CurrentSupportNormalConstraint +
                 "/anchorErr=" + F(_currentAnchorError) + "/velErr=" + F(_currentVelocityError) +
                 "/rawA=" + F(magnitude) + "/appliedA=" + F(_currentAppliedAcceleration) + "/forceWritten=True/clamp=" + clamped;
             CopyToReport(report);
             return true;
+        }
+
+        internal void AddLoadedBrake(Rigidbody lower,Vector3 difference)
+        {
+            lower.AddForce(difference,ForceMode.Acceleration);
+            _forceApplications++;
+        }
+
+        internal void PublishLoadedBrake(Vector3 net,SingleLegChainReport report)
+        {
+            PublishHandoff(net,report);
+            _lastEvidence+="/loadedBrakeNetA="+F(_currentAppliedAcceleration);
+            report.KneeCharacterJointResponseIsolationForceApplications=_forceApplications;
+            report.KneeCharacterJointResponseIsolationLastEvidence=_lastEvidence;
+        }
+
+        internal void PublishHandoff(Vector3 net, SingleLegChainReport report)
+        {
+            _currentAppliedAccelerationWorld=net;
+            _currentAppliedAcceleration=net.magnitude;
+            _peakAppliedAcceleration=Mathf.Max(_peakBeforeTether,_currentAppliedAcceleration);
+            report.KneeCharacterJointResponseIsolationCurrentAppliedAcceleration=_currentAppliedAcceleration;
+            report.KneeCharacterJointResponseIsolationPeakAppliedAcceleration=_peakAppliedAcceleration;
         }
 
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);

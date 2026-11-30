@@ -90,6 +90,7 @@ namespace UnityEngine
         internal const float PI = MathF.PI;
         internal static float Atan2(float y, float x) => MathF.Atan2(y, x);
         internal static float Max(float a, float b) => MathF.Max(a, b);
+        internal static int Min(int a, int b) => Math.Min(a, b);
         internal static float Min(float a, float b) => MathF.Min(a, b);
         internal static float Abs(float value) => MathF.Abs(value);
         internal static float Sqrt(float value) => MathF.Sqrt(value);

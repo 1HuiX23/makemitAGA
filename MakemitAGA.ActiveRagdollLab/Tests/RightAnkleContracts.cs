@@ -243,10 +243,13 @@ namespace ARL.Contracts
             Check.That(trace.Summary().Contains("next(resolved-censored-pending)=0|130|1"), "no future sample at stop");
             trace.Cut(); Check.That(trace.Summary().Contains("next(resolved-censored-pending)=0|131|0"), "one active or interrupted step cancels pending readback");
             trace = new RightAnkleWindow();
-            for (int j = 1; j <= 100; j++) { var s = Sample(j); trace.Observe(s, default); }
-            long bytes = GC.GetAllocatedBytesForCurrentThread();
-            for (int j = 101; j <= 2100; j++) { var s = Sample(j); trace.Observe(s, default); }
-            Check.That(bytes == GC.GetAllocatedBytesForCurrentThread(), "ordinary right observation allocates no managed memory");
+            var samples=new Audit.Sample[2100];
+            for (int j=0;j<samples.Length;j++) samples[j]=Sample(j+1);
+            for (int j=0;j<100;j++) trace.Observe(samples[j],default);
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for (int j=100;j<samples.Length;j++) trace.Observe(samples[j],default);
+            long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+            Check.That(bytes==0,"ordinary right observation allocated "+bytes+" managed bytes");
         }
     }
 }

@@ -20,6 +20,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal bool ContactEntryContinuous, ContactEntryRecovery, StanceLoadAdmissionSelected;
         internal bool GroundReferenceEnabled, GroundReferenceApplied, GroundReferencePartial, FootGroundTrajectorySelected, FootKneeProgressSelected;
         internal RightFootPrecontact.Mode PrecontactMode;
+        internal LeftReleaseContact.Role RetentionRole;
         internal object FootContactShadowCollider = new object();
 
         internal static SingleLegShadowChain ContactBoundaryFixture(bool b, PelvisRunScope scope)
@@ -90,7 +91,11 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             pair._torso.PelvisReceiverControl.Arm = b
                 ? PelvisDynamicReceiverIsolation.DynamicHipArmB : PelvisDynamicReceiverIsolation.DynamicHipArmA;
             if (PelvisRunScopes.HasHipCoupling(scope))
+            {
+                pair._primary.RetentionRole = LeftReleaseContact.SelectRole(pair._torso.PelvisReceiverControl.Arm, pair.PrimarySide);
+                pair._secondary.RetentionRole = LeftReleaseContact.Role.Peer;
                 pair._secondary.PrecontactMode = RightFootPrecontact.ForArm(pair._torso.PelvisReceiverControl.Arm);
+            }
             pair._contactShadowSelfPairPrimary = pair._primary.FootContactShadowCollider;
             pair._contactShadowSelfPairSecondary = pair._secondary.FootContactShadowCollider;
             return pair;
@@ -132,14 +137,18 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             {
                 var pair = BoundaryFixture(b);
                 var expected = pair._secondary.PrecontactMode;
+                var leftRole = pair._primary.RetentionRole;
+                pair._primary.RetentionRole = LeftReleaseContact.Role.Peer; pair._secondary.RetentionRole = leftRole;
                 pair.PrimarySide = "right"; pair.SecondarySide = "left";
                 pair._primary.PrecontactMode = expected; pair._secondary.PrecontactMode = RightFootPrecontact.Mode.Off;
                 Check.That(pair.DynamicContactReady, "right primary gets the selected physical entry");
                 pair.SecondarySide = "UNKNOWN";
                 Check.That(!pair.DynamicContactReady, "the peer must be identified as left");
                 pair.SecondarySide = "left";
-                pair._primary.PrecontactMode = b ? RightFootPrecontact.Mode.PreviousStepExpiryReview :
-                    RightFootPrecontact.Mode.PreviousStepExpiryReviewFirst35mm;
+                pair._secondary.RetentionRole = LeftReleaseContact.Role.Observe;
+                Check.That(!pair.DynamicContactReady, "wrong left retention arm fails setup");
+                pair._secondary.RetentionRole = leftRole;
+                pair._primary.PrecontactMode = RightFootPrecontact.Mode.PreviousStepExpiryReviewFirst35mm;
                 Check.That(!pair.DynamicContactReady, "wrong first height fails setup");
                 pair._primary.PrecontactMode = pair._secondary.PrecontactMode = RightFootPrecontact.Mode.Off;
                 Check.That(!pair.DynamicContactReady, "missing native right admission fails setup");

@@ -146,7 +146,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             return s;
         }
 
-        private static Vector3 FootRaw(in RightAnkleLandingSequence.Tether tether, Translation lower,
+        internal static Vector3 FootRaw(in RightAnkleLandingSequence.Tether tether, Translation lower,
             Translation foot, Vector3 deltaParentA) => tether.Raw + (lower.Position-foot.Position)*tether.Kp +
                 (lower.Velocity-foot.Velocity)*tether.Kd + deltaParentA;
 

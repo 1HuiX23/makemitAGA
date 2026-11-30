@@ -916,6 +916,7 @@ namespace MakemitAGA.ActiveRagdollLab.Model
         public float StanceLowerSelfWeightTransferLowerSupportAccelerationMax;
         public float StanceLowerSelfWeightTransferFootLoadAccelerationAbsMean;
         public float StanceLowerSelfWeightTransferFootLoadAccelerationAbsMax;
+        internal Physics.LeftTurnWeightRelief.Command LeftStaticWeightCommand;
         public bool StanceLowerSelfWeightTransferCurrentApplied;
         public int StanceLowerSelfWeightTransferCurrentFixed;
         public float StanceLowerSelfWeightTransferCurrentLowerMass;

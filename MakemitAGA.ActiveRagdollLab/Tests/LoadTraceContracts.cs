@@ -61,7 +61,7 @@ namespace ARL.Contracts
                     owner + " cannot overwrite a load receipt, clock or fault from trace reset");
             }
         }
-        private static string FindRoot(string path)
+        internal static string FindRoot(string path)
         {
             for (var p = new DirectoryInfo(path); p != null; p = p.Parent)
                 if (File.Exists(Path.Combine(p.FullName, "MakemitAGA.ActiveRagdollLab.csproj"))) return p.FullName;

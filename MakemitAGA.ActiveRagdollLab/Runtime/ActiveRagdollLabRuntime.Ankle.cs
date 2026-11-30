@@ -264,7 +264,7 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             }
             public void Emit(string text, bool warning, bool deferred)
             {
-                if (deferred) _deferredCompletedOutput = text;
+                if (deferred) _completedOutput.Enqueue(text);
                 else if (warning) _logger?.LogWarning(text);
                 else _logger?.LogInfo(text);
             }

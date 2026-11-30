@@ -270,13 +270,19 @@ namespace ARL.Contracts
             var pose = Pose(.002f, 0f, .001f);
             var s = Sample(5);
             h.Add(s, 0, Audit.Screen(s), pose);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 1; i <= 2000; i++)
+            int from=1, until=1;
+            Action observe = () =>
             {
-                s.Fixed = i;
-                h.Add(s, i / 120d, Audit.Screen(s), pose);
-            }
-            Check.That(GC.GetAllocatedBytesForCurrentThread() == before, "no managed heap traffic on ordinary swing samples");
+                for (int i=from;i<=until;i++)
+                {
+                    s.Fixed=i;
+                    h.Add(s,i/120d,Audit.Screen(s),pose);
+                }
+            };
+            observe(); // Warm the exact replay delegate before measuring 2,000 new physical samples.
+            from=2; until=2001;
+            long bytes=Check.HotPathBytes(observe);
+            Check.That(bytes==0,"no managed heap traffic on ordinary swing samples, bytes="+bytes);
         }
     }
 }

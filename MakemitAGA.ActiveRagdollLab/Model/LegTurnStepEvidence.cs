@@ -1,9 +1,10 @@
 using MakemitAGA.ActiveRagdollLab.Runtime;
 using UnityEngine;
+using MakemitAGA.ActiveRagdollLab.Physics;
 
 namespace MakemitAGA.ActiveRagdollLab.Model
 {
-    // Read-only values for the existing Foot turn windows. No controller consumes this packet.
+    // Read-only values from the leg owners for foot decisions and turn observations.
     // Body state is settled PRE_N; Hip/Knee accelerations are committed commands FOR_N.
     internal struct LegTurnStepEvidence
     {
@@ -15,11 +16,15 @@ namespace MakemitAGA.ActiveRagdollLab.Model
         // Same socket and coordinate frames as LandingInput.Parent, also available on a formal release step.
         internal bool TransitionHipValid;
         internal float TransitionHipHeight;
+        internal Vector3 ChainSockets; // Held Upper origin, reference socket, settled socket (world Y).
+        internal float ChainRawKneeY;
+        internal int ChainParentId, ChainLowerId;
+        internal Quaternion ChainKneeGoal; // Relative target of the completed knee command.
         internal bool KneeHeightsValid;
-        internal Vector3 KneeHeights, UpperLocalSpan; // Held animation, selected pose on receiver reference, and settled lower-side knee anchor.
+        internal Vector3 KneeHeights; // Held animation, selected pose on receiver reference, and settled lower-side knee anchor.
         // The Upper-side anchors were read by mechanical reporting in this same PRE_N.
-        internal bool UpperAnchorsValid;
         internal LegMeasuredAnchors MeasuredAnchors;
+        internal Vector3 MeasuredHipDelta; // Physical Upper anchor minus pelvis anchor, same PRE as MeasuredAnchors.
         internal Vector3 PhysicalUpperHip => MeasuredAnchors.UpperHip;
         internal Vector3 PhysicalUpperKnee => MeasuredAnchors.UpperKnee;
         internal Vector3 PhysicalLowerKnee => MeasuredAnchors.LowerKnee;
@@ -49,10 +54,17 @@ namespace MakemitAGA.ActiveRagdollLab.Model
         internal float KneeFeedforwardInputSigned, KneeFeedforwardSelectedSigned;
         internal float KneeFeedbackSigned, KneeFeedforwardAllocatedSigned, KneeFlexionFinalSigned;
 
+        internal RightLandingChainHeight.Leg RightHeightInput => new RightLandingChainHeight.Leg {
+            Step=Step, Source=Source, Fixed=Fixed, UpperId=CommittedUpperId, ParentId=ChainParentId, LowerId=ChainLowerId,
+            Committed=HipCommitted && KneeCommitted && TransitionHipValid, MeasuredAnchors=MeasuredAnchors,
+            Sockets=ChainSockets, MeasuredHipDelta=MeasuredHipDelta, RawKneeY=ChainRawKneeY,
+            RawUpperR=RawUpperR, RawLowerR=RawLowerR, UpperR=UpperR, HipTargetR=HipTargetR, KneeGoal=ChainKneeGoal
+        };
+
         internal void CaptureKneeHeights(PhysicsStepContext step, int localFixed,
             Vector3 physicalUpperHip, Vector3 physicalUpperKnee, Vector3 physicalLowerKnee)
         {
-            UpperAnchorsValid = KneeHeightsValid = false;
+            KneeHeightsValid = false;
             MeasuredAnchors = LegMeasuredAnchors.Capture(HipCommitted && KneeCommitted, Step, Fixed,
                 step, localFixed, physicalUpperHip, physicalUpperKnee, physicalLowerKnee);
             if (!MeasuredAnchors.Valid || LandingInput.Fixed != localFixed || !LandingInput.Step.Matches(step) ||
@@ -63,10 +75,14 @@ namespace MakemitAGA.ActiveRagdollLab.Model
             Vector3 span = Quaternion.Inverse(UpperR) * (physicalUpperKnee - physicalUpperHip);
             KneeHeights = new Vector3((LandingInput.RawHip + RawUpperR * span).y,
                 (LandingInput.Parent.ReferencePoint + HipTargetR * span).y, physicalLowerKnee.y);
-            UpperLocalSpan = span;
             KneeHeightsValid = PelvisParentFrame.V(KneeHeights);
-            UpperAnchorsValid = KneeHeightsValid && PelvisParentFrame.V(physicalUpperHip) && PelvisParentFrame.V(physicalUpperKnee);
         }
+
+        internal bool HasChainAnchors(in PhysicsStepContext step, in SourceStepContext source, int local, int shoe, int lower) =>
+            Step.Matches(step) && Source.Matches(source) && Fixed == local && HipCommitted && KneeCommitted &&
+            TransitionHipValid && MeasuredAnchors.Valid && V(MeasuredHipDelta) && lower == ChainLowerId && lower != 0 &&
+            CommittedUpperId != 0 && ChainParentId != 0 && lower != shoe && CommittedUpperId != lower && CommittedUpperId != shoe &&
+            ChainParentId != CommittedUpperId && ChainParentId != shoe && ChainParentId != lower;
 
         internal bool Matches(PhysicsStepContext step, int localFixed) =>
             HipCommitted && KneeCommitted && Step.Matches(step) && Fixed == localFixed &&

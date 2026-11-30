@@ -102,10 +102,12 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             internal bool Fresh, Written, Clamped, NormalValid, Loaded, PreCaptured, Resolved, Censored, PlanarIsolation;
             internal bool NativeGravity, GravityScheduled, LoadScheduled, LoadNormalValid;
             internal float Dt, Age, Mass, Drag, Scale, Cap, VelocityClosure, CommandClosure, PointClosure, PositionClosure, RawNormalDampingDelta;
+            internal Vector3 HandoffAmendment;
             internal Vector3 N, E, VComError, VRotError, P, DCom, DRot, Transport, Raw, Applied;
             internal Vector3 BaselineRaw, RemovedFootRotD, EffectiveDRot, EffectiveD, EffectiveVelocity;
             internal Vector3 PreFootCom, PreLowerCom, PreFootV, PreLowerV, PreFootW, PreLowerW, PreFootR, PreLowerR, PreFootPointV;
             internal Vector3 LoadN, GravityA, LoadA, UpperLoadA, GroundJ, PostE, DeltaW, DeltaComV, DeltaRotV, DeltaPointV;
+            internal LeftSupportAnkleRise.VerticalTravel AnkleTravel;
             internal Vector3 DeltaECom, DeltaELever, PredictedComDeltaV, ComResidual;
             internal NormalLoad Normal;
         }
@@ -209,6 +211,31 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             }
             catch (Exception e) { Invalid("EVALUATION_EXCEPTION:" + e.GetType().Name); }
             CopyToReport(report, false);
+        }
+
+        internal void PublishHandoff(int local, Vector3 footBase, Vector3 footNet, Vector3? kneeNet=null)
+        {
+            int i=Find(local);
+            if (i<0 || !_ring[i].Written) return;
+            ref var frame=ref _ring[i];
+            frame.HandoffAmendment=footNet-footBase;
+            frame.Applied=footNet;
+            ref var load=ref frame.Normal;
+            if (!load.Captured || load.Resolved || load.Loaded || load.PreFixed!=local) return;
+            // Amend only the owners which actually issued a second COM force.
+            if (kneeNet.HasValue)
+            {
+                var kneeJ=load.LowerMass*kneeNet.Value*load.Dt;
+                load.LowerKnownWorld+=kneeJ-load.KneeWorld;
+                load.KneeWorld=kneeJ;
+                if (load.DragModelValid)
+                    load.LowerDragWorld=LinearDragModelImpulse(load.LowerMass,load.LowerDrag,load.Dt,load.PreLowerV,load.LowerKnownWorld);
+            }
+            var footJ=load.FootMass*footNet*load.Dt;
+            load.FootCommandWorld+=footJ-load.FootTetherWorld;
+            load.FootTetherWorld=footJ;
+            if (load.DragModelValid)
+                load.FootDragWorld=LinearDragModelImpulse(load.FootMass,load.FootDrag,load.Dt,load.PreFootV,load.FootCommandWorld);
         }
 
         internal void RecordWrittenCommand(bool trace, int fixedSequence, Vector3 raw, Vector3 applied,
@@ -530,6 +557,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 f.PointClosure = (f.DeltaPointV - f.DeltaComV - f.DeltaRotV).magnitude;
                 f.DeltaECom = (lowerCom - f.PreLowerCom) - (footCom - f.PreFootCom);
                 f.DeltaELever = (lowerR - f.PreLowerR) - (footR - f.PreFootR);
+                f.AnkleTravel = new LeftSupportAnkleRise.VerticalTravel { Sampled=true,
+                    LowerCom=lowerCom.y-f.PreLowerCom.y, LowerLever=lowerR.y-f.PreLowerR.y,
+                    FootCom=footCom.y-f.PreFootCom.y, FootLever=footR.y-f.PreFootR.y };
                 f.PositionClosure = (f.PostE - f.E - f.DeltaECom - f.DeltaELever).magnitude;
                 f.PredictedComDeltaV = (f.GravityA + f.Applied + f.LoadA + f.UpperLoadA) * f.Dt + f.GroundJ / f.Mass;
                 f.ComResidual = f.DeltaComV - f.PredictedComDeltaV;
@@ -638,7 +668,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 "/EtotalMm=" + S(f.E.magnitude * 1000f) + "/E_normal-planarMm=" + ErrorNP(f.E, f);
             if (!f.Written) return row + " | GATE_CANDIDATE_ONLY_NO_TETHER_COMMAND";
             row += " | cap-scale-clamped=" + S(f.Cap) + "-" + S(f.Scale) + "-" + f.Clamped + " | applied=" + W(f.Applied) +
-                " | scaledP=" + W(f.P * f.Scale) + "/Dcom=" + W(f.DCom * f.Scale) + "/effectiveDrot=" + W(f.EffectiveDRot * f.Scale) + "/transport=" + W(f.Transport * f.Scale);
+                " | scaledP=" + W(f.P * f.Scale) + "/Dcom=" + W(f.DCom * f.Scale) + "/effectiveDrot=" + W(f.EffectiveDRot * f.Scale) + "/transport=" + W(f.Transport * f.Scale) + "/handoffXYZ=" + W(f.HandoffAmendment);
             row += " | preCaptured=" + f.PreCaptured + "/loadedEvidenceEligible=" + f.Loaded;
             if (!f.PreCaptured) return row + (f.Censored ? " | RESPONSE_CENSORED_NO_DYNAMIC_PRE_CAPTURE" : " | RESPONSE_NOT_PRE_CAPTURED");
             row += " | mass-drag=" + S(f.Mass) + "-" + S(f.Drag) + " | nativeGravity=" + f.NativeGravity + "/gravityScheduled=" + f.GravityScheduled +
@@ -736,10 +766,76 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private static bool WorldComponentsMatch(Vector3 actual, Vector3 expected) =>
             ScalarProjectionMatches(actual.x, expected.x) && ScalarProjectionMatches(actual.y, expected.y) && ScalarProjectionMatches(actual.z, expected.z);
 
+        // PRE receipt for the still-pending physical solve, before any contact callback.
+        internal bool TryGetLoadedCommand(int local,out NormalLoad load)
+        {
+            load=default;
+            if (_pending<0) return false;
+            ref var f=ref _ring[_pending];
+            if (f.Fixed!=local || !f.Written || !f.PreCaptured || !f.Loaded || f.Resolved || f.Censored ||
+                !f.Normal.Captured || !f.Normal.Loaded || !f.Normal.NormalValid || !f.Normal.DragModelValid ||
+                !f.Normal.KneeReactionInputValid || !f.Normal.KneeReactionUpperApplied || f.Normal.PreFixed!=local) return false;
+            load=f.Normal;
+            return true;
+        }
+
+        internal bool PublishLoadedKnee(int local,Vector3 kneeNet,Vector3 upperNetForce)
+        {
+            if (!TryGetLoadedCommand(local,out var d)) return false;
+            var newKnee=d.LowerMass*kneeNet*d.Dt;
+            d.LowerKnownWorld+=newKnee-d.KneeWorld;
+            d.KneeWorld=newKnee;
+            d.KneeJ=Vector3.Dot(newKnee,d.PreNormal);
+            d.KneeReactionUpperWorld=upperNetForce*d.Dt;
+            d.LowerDragWorld=LinearDragModelImpulse(d.LowerMass,d.LowerDrag,d.Dt,d.PreLowerV,d.LowerKnownWorld);
+            if (!NormalInputsFinite(d) || !V(d.KneeReactionUpperWorld) || !V(d.LowerDragWorld)) return false;
+            _ring[_pending].Normal=d;
+            return true;
+        }
+
+        // Read the closed callback interval without consuming the pending slot. The ordinary
+        // right-foot continuation still owns settlement, accounting and preparation for the next solve.
+        internal bool TryReadCompletedGround(int preFixed,out float groundY)
+        {
+            groundY=0f;
+            if (_pending<0) return false;
+            ref var f=ref _ring[_pending];
+            if (f.Fixed!=preFixed || !f.Loaded || !f.Written || !f.PreCaptured || f.Resolved || f.Censored ||
+                !f.Normal.Captured || !f.Normal.Loaded || f.Normal.PreFixed!=preFixed || !HasGroundReceipt(f)) return false;
+            groundY=f.GroundJ.y;
+            return true;
+        }
+
+        private static bool HasGroundReceipt(in Frame f) =>
+            f.Callbacks>0 && f.Callbacks==f.ProjectedCallbacks && f.ExitCallbacks==0 && V(f.GroundJ);
+
         internal NormalLoad GetSettledNormalLoad(int settledFixed)
         {
             int i = Find(settledFixed - 1);
             return i >= 0 && _ring[i].Resolved && _ring[i].Settled == settledFixed ? _ring[i].Normal : default;
+        }
+
+        internal bool TryGetSettledAnkleRise(int local,float lowerY,float footY,out LeftSupportAnkleRise.Solve solve)
+        {
+            solve=default;
+            int index=Find(local-1);
+            if (index<0) return false;
+            ref var f=ref _ring[index];
+            if (f.Fixed!=local-1 || f.Settled!=local || !f.Resolved || f.Censored || !f.Loaded || !f.PreCaptured ||
+                !f.Written || !f.Normal.Captured || !f.Normal.Loaded || !f.Normal.Resolved ||
+                f.Normal.PreFixed!=f.Fixed || f.Normal.SettledFixed!=local) return false;
+            // The caller already sampled both world anchors at this PRE. Refuse individual
+            // point travel if those coordinates disagree with the settled ring, retaining
+            // the separately closed relative measurements.
+            bool pointsMatch=ScalarProjectionMatches(lowerY-footY,f.PostE.y);
+            solve=new LeftSupportAnkleRise.Solve { From=f.Fixed, To=local, Before=f.E, After=f.PostE,
+                ComY=f.DeltaECom.y, LeverY=f.DeltaELever.y, Travel=f.AnkleTravel, KneeImpulseY=f.Normal.KneeWorld.y,
+                PreLowerVy=f.Normal.PreLowerV.y, PostLowerVy=f.Normal.SettledLowerV.y,
+                LowerY=pointsMatch ? lowerY-(f.PreLowerCom.y+f.PreLowerR.y) : float.NaN,
+                FootY=pointsMatch ? footY-(f.PreFootCom.y+f.PreFootR.y) : float.NaN,
+                ReadImpulse=HasGroundReceipt(f),
+                GroundY=f.GroundJ.y };
+            return true;
         }
 
         private static string NormalRow(Frame frame)

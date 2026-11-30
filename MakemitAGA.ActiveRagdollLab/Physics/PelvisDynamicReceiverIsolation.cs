@@ -119,7 +119,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 nativeGoalCom, nativeGoalV, dt, step, feedback,
                 feedback ? _hipCommand.Acceleration : Vector3.zero,
                 feedback ? _hipAttitudeCommand.TargetSystemAcceleration : Vector3.zero, settledV, support, sampledPelvisY + offset.y);
-            if (IsDynamicHipArm(_control.Arm) && (LandingObservationTiming.Run.EarlyProbe || LandingObservationTiming.Run.Transitions != null))
+            if (IsDynamicHipArm(_control.Arm) && LandingObservationTiming.Run.Transitions != null)
             {
                 _landingHeightInput = new ParentHeightProbe.Input
                 {

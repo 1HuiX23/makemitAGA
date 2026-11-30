@@ -20,9 +20,24 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             internal float Age, BoxMin, HipHeight, SourceMin, ControlMin, RightEntryMin;
             internal bool EntryReferenceValid, QualifiedIdentity;
             internal Reference RightReference;
+            internal Vector3 RightFloorCenter, RightFloorHalf;
+            internal int RightTimeoutOrigin, RightControlLower, RightPrecontactOrigin, RightCloseOrigin;
+            internal RightFootPrecontact.End RightCloseReason;
+            internal LandingFootTraction.Input ReleasedShoeCommand;
+            internal RightReleaseDescent.ShoeReading DescentShoe;
+            internal RightReleaseQualification.AngleReading ReleaseAngle;
+            internal RightReleaseIssuedSequence.Receipt IssuedShoe;
+            internal RightReleaseVerticalTrace.Sample Vertical;
+            internal RightLandingChainHeight ChainHeight;
+            internal RightLandingCoordination.Input Coordination;
+            internal bool QualificationOnlyCommand, RightHoldKnown;
+            internal float RightEntryHoldSeconds;
+            internal float RightPredicted;
+            internal bool RightPredictionKnown;
             internal SelectedPose RightPose;
+            internal FootGroundIdentityReading RightIdentity;
             internal OrdinaryFootEntry.Sample Entry;
-            internal int NativeDepthLatch;
+            internal int NativeDepthLatch, RightOpenDepth;
             internal LandingHeightBreakdown Height;
             internal bool Fresh, Inside, HipValid, Was, Active, Precontact, Miss, PendingMiss, Ordinary, Recovery;
             internal bool PreviousHit;
@@ -65,6 +80,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private readonly Window[] _release = new Window[2], _brake = new Window[2];
         private readonly int[,] _found = new int[2,3], _skipped = new int[2,3];
         private readonly int[,] _lift = new int[2,5];
+        private readonly RightSupportInterval _rightSupport = new RightSupportInterval();
         private Pair _previous;
         private Tick _pending;
         private int _pendingSide = -1;
@@ -75,6 +91,27 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private readonly bool[] _hits = new bool[2];
         private bool _sealed;
 
+        internal bool WantsReleasedShoeGeometry => _rightSupport.WantsGeometry;
+        internal bool WantsReleaseControlBody => _rightSupport.WantsControlBody;
+        internal bool WantsFreeSegment => _rightSupport.WantsFreeSegment;
+        internal bool WantsDwellCapture => _rightSupport.DwellCapturing;
+        internal bool WantsCrossingFrame => _rightSupport.CrossingOpen;
+        internal bool WantsCrossingDetail => _rightSupport.CrossingDetail;
+        internal bool HasRightShinRequest => !_sealed && _rightSupport.HasShinRequest;
+        // A paired PRE has already been accepted. The late reader may attach only its own same-solve receipts.
+        internal RightSupportInterval PendingRightShin(in PhysicsStepContext step,int local,out Tick tick)
+        {
+            tick=default;
+            var replay=_rightSupport;
+            if (_sealed || !replay.WantsShin(step,local)) return null;
+            if (_previous.Right.Local!=local || !_previous.Right.Step.Matches(step)) return null;
+            tick=_previous.Right;
+            return replay;
+        }
+        internal bool WantsIssuedShoe => _rightSupport.WantsIssuedShoe;
+        internal bool WantsReleaseAngle => _rightSupport.WantsReleaseAngle;
+        internal bool WantsReleaseQualification => _rightSupport.WantsQualification;
+        internal bool WantsReleasedShoeCommand => _rightSupport.WantsCommand;
         internal FootTransitionSource Source(int side) => _sources[side];
 
         // A matched ENTER or STAY stamps the previous completed PRE_N pair. The next
@@ -140,7 +177,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _previous = pair;
         }
 
-        private static bool Next(in Tick previous, in Tick current) =>
+        internal static bool Next(in Tick previous, in Tick current) =>
             previous.Step.Epoch == current.Step.Epoch && previous.Step.Sequence+1 == current.Step.Sequence &&
             previous.Local+1 == current.Local && previous.Active == current.Was && previous.Body == current.Body && previous.Floor == current.Floor &&
             previous.Source.Root == current.Source.Root && previous.Source.Continuity == current.Source.Continuity &&
@@ -162,6 +199,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private void Cut(string reason)
         {
             _risePending = null;
+            _rightSupport.Cut(reason);
             StopHandoffs(reason);
             if (_previous.Left.Local != 0) _cuts++;
             for (int i=0; i<2; i++)
@@ -175,6 +213,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         {
             var t = point.Foot;
             var source = _sources[side];
+            if (side==1) _rightSupport.Observe(prev,point,source);
             if (_release[side] != null)
             {
                 if (t.Released) Close(ref _release[side], "NextRelease");
@@ -255,6 +294,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             if (_sealed) return;
             _sealed = true;
             _risePending = null;
+            _rightSupport.Cut("RunEnd");
             StopHandoffs("RunEnd");
             if (_pendingSide >= 0) _sealedPartial++;
             _pendingSide = -1;

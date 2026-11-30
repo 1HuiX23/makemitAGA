@@ -5,6 +5,8 @@ namespace UnityEngine
     {
         internal bool isKinematic = false, useGravity = false, FailTorque = false;
         internal float mass = 1f;
+        internal float drag = 0f;
+        internal Vector3 position = Vector3.zero;
         internal int Id, ForceCalls, TorqueCalls, PointCalls;
         internal Vector3 velocity, angularVelocity, worldCenterOfMass, ForceSum, TorqueSum;
         internal Vector3 inertiaTensor = new Vector3(1f,1f,1f);
@@ -41,5 +43,6 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
     {
         // Same frozen limit; used only by the linked reaction's diagnostic near-cap counter.
         internal const float TetherMaxAcceleration = 60f;
+        internal const float TetherAnchorValidityMeters = .030f;
     }
 }

@@ -16,6 +16,7 @@ namespace ARL.Contracts
         private const string Reentry = "RIGHT_STANCE_REENTRY_V041830", StrongExit = "RELEASE_ON_STRONG_STANCE_EXIT";
         private static void RunRightReentryContracts()
         {
+            Check.Run("184 same-floor identity loss records actual gate values on the resolving step", ReentryIdentityReason);
             Check.Run("183 historical steady misses and ordinary turn match first observed depths, native latch and peer", CapturedReentries);
             Check.Run("183 tilted source and selected poses project the same eight actual corners", ReentryBoxes);
             Check.Run("183 release ownership, missing reads, exact depth threshold and phase changes", ReleaseEligibility);
@@ -54,6 +55,24 @@ namespace ARL.Contracts
             var t=Receipt(n,n,n); t.Was=t.Active=false; return t;
         }
         private static string Finish(Trace trace) { trace.Seal(); return trace.Summary(); }
+
+        private static void ReentryIdentityReason()
+        {
+            var trace=new Trace(); SendPair(trace,Receipt(1,1,1)); SendPair(trace,Released(2));
+            var first=Inactive(3); first.Miss=first.PendingMiss=true; first.NativeDepthLatch=3;
+            first.RightIdentity=FootGroundIdentityReading.Read(5,true,42,false,1f,.012f,.022f);
+            first.Entry=new OrdinaryFootEntry.Sample { Local=3, Floor=42, Confirmed=true, LegacyReady=true };
+            SendPair(trace,first);
+            var end=Inactive(4); end.QualifiedIdentity=false;
+            end.RightIdentity=FootGroundIdentityReading.Read(5,true,42,false,1f,.012f,.026f);
+            SendPair(trace,end);
+            string s=Finish(trace);
+            var resolution=s.Split('\n').Single(l => l.StartsWith("R183/") && l.Contains("/at=Resolution/"));
+            Check.That(resolution.Contains("/identityReasons=Spread/probeOnSelected=1/centerMm-spreadMm-minNormalDot=12|26|1") &&
+                resolution.Contains("/nativeEntry-held-legacy=0|NA|NA"),"probe reason remains separate from absent native entry");
+            Check.That(s.Split('\n').Any(l=>l.StartsWith("R183/") && l.Contains("nativeEntry-held-legacy=1|0|1")),
+                "first decision includes its actual identity timer and physical readiness");
+        }
 
         private static void CapturedReentries()
         {

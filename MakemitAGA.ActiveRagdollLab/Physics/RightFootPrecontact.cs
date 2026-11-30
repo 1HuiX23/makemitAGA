@@ -18,15 +18,15 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private const float NearGroundZeroToleranceMeters = .000001f;
         private const float NearGroundMaxMeters = .008f;
         private const float FirstHeight35 = .035f;
-        private const float MinHeight = .001f;
+        internal const float MinHeight = .001f;
         private const float MaxHeight = FootContactGeometryLimits.RecoveryMaxGapMeters;
 
         internal struct Sample
         {
             internal PhysicsStepContext Step;
             internal SourceStepContext Source;
-            internal int Local, Support;
-            internal bool ExactFloor, PhaseKnown, Lift, Swing;
+            internal int Local, Support, Root, Body, Continuity;
+            internal bool ExactFloor, PhaseKnown, Lift, Swing, QualifiedIdentity, Steady;
             internal string Gait;
             internal Vector3 FloorCenter, FloorHalf, W;
             internal float Min, Predicted, CornerV, AnkleY, Gap, Age, ControlMin;
@@ -46,6 +46,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             internal int VerifiedUnloaded, LoadViolations, LastUnloadedLocal;
             internal int ExpiryLocal, ExtraSolves, RisingLocal, NearHoldFirstRise;
             internal float ExtraSeconds;
+            internal bool StableFoot, Crossing;
+            internal int IdentifiedCallbacks;
             internal bool Extended, RisingPending, PredictionOnlyAtBase, WideForecastAtBase, WideForecastAtRise, PreviousStepCandidate;
             internal float FirstMin, Seconds, StartMin, StartPred, StartGap, Low, Rise, PeakGap, FirstJ, FirstKick, NonzeroJ, NonzeroKick, PeakJ, PeakKick;
             internal End Reason;
@@ -64,8 +66,19 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         internal Mode Selected { get; private set; }
         internal bool Tracking { get; private set; }
+        internal int ActiveOrigin => Tracking ? _current.Origin : 0;
+        internal bool CrossingPhysical => Physical && _current.Crossing;
         internal bool Physical => Tracking && Selected != Mode.Off;
         internal int LinkedOrigin { get; private set; }
+
+        internal End ClosedOn(in PhysicsStepContext step, int local, out int origin)
+        {
+            origin = 0;
+            if (Tracking || local <= 0 || _closedSample.Local != local || !_closedSample.Step.Matches(step) ||
+                _current.Last != local || _current.Origin <= 0) return End.None;
+            origin = _current.Origin;
+            return _current.Reason;
+        }
         private Sample _last;
         private float _requestFirstMin = float.NaN;
         private Episode _current;
@@ -80,7 +93,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal static Mode ForArm(string arm) => arm switch
         {
             PelvisDynamicReceiverIsolation.DynamicHipArmA => Mode.PreviousStepExpiryReview,
-            PelvisDynamicReceiverIsolation.DynamicHipArmB => Mode.PreviousStepExpiryReviewFirst35mm,
+            PelvisDynamicReceiverIsolation.DynamicHipArmB => Mode.PreviousStepExpiryReview,
             _ => Mode.Off
         };
 
@@ -98,9 +111,15 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal static Mode ForFoot(Mode requested, string side) =>
             string.Equals(side, "RIGHT", StringComparison.OrdinalIgnoreCase) && UsesNearGroundHold(requested) ? requested : Mode.Off;
 
-        internal void Select(Mode mode) { Reset(); Selected = IsPhysicalMode(mode) ? mode : Mode.Off; }
+        internal void Select(Mode mode, CrossingMode crossing = CrossingMode.Off)
+        {
+            Reset();
+            Selected = IsPhysicalMode(mode) ? mode : Mode.Off;
+            Crossing = Selected == Mode.Off ? CrossingMode.Off : crossing;
+        }
         private void Reset()
         {
+            _cross = default; _crossContinuous = _crossUsed = false; ResetCrossingTrace();
             _entryAudit = null;
             FinishRisingReview("Reset", 0);
             FinishFollow("Reset");
@@ -120,6 +139,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private int _carriedIn;
         internal void ResetTrace()
         {
+            ResetCrossingTrace();
             _entryAudit = UsesPreviousStepReview(Selected) ? new EntryAudit(Selected) : null;
             ResetExpiryCounters();
             if (Tracking && _current.Extended) _cutoffs = _matches = _extensions = 1;
@@ -175,7 +195,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         private void ClearLink() { LinkedOrigin = _linkedSupport = 0; _linkedAt = 0d; }
         internal void AfterFormalEvent() { ClearLink(); _locked = true; }
-        internal void BreakContinuity() { FinishFollow("ContinuityEnded"); _last = default; _requestFirstMin = float.NaN; _locked = false; ClearLink(); }
+        internal void BreakContinuity() { FinishCrossing("ContinuityEnded",_last.Local); _crossContinuous = _crossUsed = false; FinishFollow("ContinuityEnded"); _last = default; _requestFirstMin = float.NaN; _locked = false; ClearLink(); }
 
         private static bool Adjacent(in Sample a, in Sample b) =>
             a.Clock && b.Clock && a.Step.Epoch == b.Step.Epoch && a.Step.Sequence + 1 == b.Step.Sequence &&
@@ -209,6 +229,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             bool adjacent = Adjacent(previous, s);
             bool same = adjacent && SameFloor(previous, s);
             bool newSwing = s.Swing && previous.PhaseKnown && !previous.Swing && !previous.Lift;
+            bool sameBody = previous.Root == s.Root && previous.Body == s.Body && previous.Continuity == s.Continuity;
+            CrossingBoundary(s, same && sameBody && SameFoot(previous,s), newSwing);
             if (_follow.Origin != 0) ObserveFollow(s, same, newSwing);
             if (!same || !s.Geometry || !s.Fresh || !s.PhaseKnown || s.Lift || newSwing ||
                 (_linkedSupport != 0 && _linkedSupport != s.Support) || _time - _linkedAt > .5d + .000001d)
@@ -218,7 +240,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             {
                 _entryAudit?.Observe(s, same, newSwing, tracking: true, request: false);
                 if (!adjacent) return End.Clock;
-                if (!same || !s.Geometry) return End.Floor;
+                if (!same || !s.Geometry || !sameBody) return End.Floor;
+                if (_current.Crossing && (!s.Steady || !s.QualifiedIdentity)) return End.Stale;
+                _current.StableFoot &= SameFoot(previous,s);
                 ObserveHeight(s);
                 if (!s.Fresh) return End.Stale;
                 if (!s.PhaseKnown || s.Lift || newSwing) return End.Lift;
@@ -238,6 +262,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 if (_current.RisingPending) return EvaluateRisingReview(s, missInProgress);
                 if (_positionRising) return End.Rising;
                 if (missInProgress) return End.Miss;
+                if (_current.Crossing)
+                    return _current.Seconds + s.Step.Dt > MaxSeconds + TimeTolerance ? End.Timeout : End.None;
                 return _current.Extended ? CheckExtendedBudget(s) : CheckBaseExpiry(previous, s);
             }
             // A timeout or shallow bounce cannot reopen contact repeatedly on the same descent.
@@ -246,7 +272,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 _locked = false;
                 ClearLink();
             }
-            wantsOpen = !_locked && !missInProgress && !newSwing && s.Step.Dt <= MaxSeconds && Candidate(previous, s, FirstMaximum(Selected), same);
+            wantsOpen = !_locked && !missInProgress && !newSwing && s.Step.Dt <= MaxSeconds && Candidate(previous, s, FirstMaximum(Selected), same && sameBody);
             _entryAudit?.Observe(s, same, newSwing, tracking: false, request: wantsOpen);
             if (wantsOpen)
             {
@@ -256,18 +282,20 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             return End.None;
         }
 
-        internal void Open()
+        internal void Open(bool crossing = false)
         {
             FinishFollow("NextWindow");
             var s = _last;
             _windowFloorCenter = s.FloorCenter;
             _windowFloorHalf = s.FloorHalf;
-            _current = new Episode { Epoch = s.Step.Epoch, Shared = s.Step.Sequence, Source = s.Source.Sequence,
+            _closedSample=default;
+            _current = new Episode { Crossing=crossing, StableFoot=SameFoot(s,s), Epoch = s.Step.Epoch, Shared = s.Step.Sequence, Source = s.Source.Sequence,
                 Origin = s.Local, Last = s.Local, Support = s.Support, FirstMin = _requestFirstMin, StartMin = s.Min, StartPred = s.Predicted,
                 StartGap = s.Gap, Low = s.Min, PeakGap = s.Gap, FirstJ = float.NaN, FirstKick = float.NaN,
                 NonzeroJ = float.NaN, NonzeroKick = float.NaN, PeakJ = float.NaN, PeakKick = float.NaN };
             Tracking = _locked = true;
-            _entryAudit?.Opened(s.Local, Band(_current.FirstMin));
+            if (crossing) { _cross.Opened = true; _crossOpens++; }
+            else { FinishCrossing(_crossExit ?? "NativePreview", s.Local); _entryAudit?.Opened(s.Local, Band(_current.FirstMin)); }
             _started++; LinkedOrigin = s.Local; _linkedSupport = s.Support; _linkedAt = _time;
         }
 
@@ -286,15 +314,17 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             }
             _current.Seconds += _last.Step.Dt;
             _current.Solves++; _solves++;
+            if (_current.Crossing && _cross.Seed.Local == _current.Origin) _cross.Solves++;
         }
 
         internal bool CheckUnloaded(int local, bool loaded)
         {
             if (!Physical) return true;
-            if (local != _last.Local || loaded) { _violations++; _current.LoadViolations++; return false; }
+            if (local != _last.Local || loaded) { if (_current.Crossing && _cross.Seed.Local == _current.Origin) _cross.Violations++; _violations++; _current.LoadViolations++; return false; }
             if (_current.LastUnloadedLocal == local) return true;
             _current.LastUnloadedLocal = local;
             _checked++; _current.VerifiedUnloaded++;
+            if (_current.Crossing && _cross.Seed.Local == _current.Origin) _cross.Verified++;
             return true;
         }
 
@@ -306,10 +336,14 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _current.PeakGap = Mathf.Max(_current.PeakGap, s.Gap);
         }
 
-        internal void Callback(int local, int support, float signedJ, float deltaW)
+        internal void Callback(int local, int support, float signedJ, float deltaW, LeftReleaseContact.Frame receipt=default)
         {
             if (!Physical || _last.Local != local || support != _current.Support) return;
             _callbacks++; _current.Callbacks++;
+            if (_current.Crossing && _cross.Seed.Local == _current.Origin) _cross.Callbacks++;
+            if (receipt.ClockValid && receipt.Local==local && receipt.Step.Matches(_last.Step) && receipt.Source.Matches(_last.Source) &&
+                (receipt.Floor==0 || receipt.Floor==support) && receipt.Root==_last.Root && receipt.Body==_last.Body && receipt.Continuity==_last.Continuity)
+                _current.IdentifiedCallbacks++;
             if (_current.First == 0)
             {
                 _current.First = local; _current.FirstJ = signedJ; _current.FirstKick = deltaW;
@@ -335,8 +369,11 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             else if (reason == End.Rising && Selected == Mode.FallingForecastRise5mm && _last.Min > RisingReviewMeters &&
                 EligibleRisingReview())
                 WriteRisingReview("ControlRelease", local, local, _last.Predicted < _last.Min);
-            _entryAudit?.Closed(_current.Origin, reason, local);
+            if (_current.Crossing && _cross.Seed.Local == _current.Origin)
+            { _cross.CloseReason = reason; _cross.CloseLocal = local; }
+            if (!_current.Crossing) _entryAudit?.Closed(_current.Origin, reason, local);
             CloseExpiry(reason, local);
+            _closedSample=local==_last.Local ? _last : default;
             _current.Reason = reason;
             if (local > 0) _current.Last = local;
             if (_saved < _details.Length) _details[_saved++] = _current;
@@ -379,7 +416,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     .Append("/callbacks-missingImpulse-missingW=").Append(e.Callbacks).Append('|').Append(e.MissingImpulse).Append('|').Append(e.MissingW)
                     .Append("/verifiedUnloaded-violations=").Append(e.VerifiedUnloaded).Append('|').Append(e.LoadViolations)
                     .Append("/baseExpiryLocal-extraSolves-extraMs=").Append(e.ExpiryLocal).Append('|').Append(e.ExtraSolves).Append('|').Append(N(e.ExtraSeconds*1000f))
-                    .Append("/firstMinMm=").Append(Milli(e.FirstMin)).Append("/entryBand=").Append(Band(e.FirstMin))
+                    .Append("/firstMinMm=").Append(Milli(e.FirstMin)).Append("/entryBand=").Append(e.Crossing ? "IssuedCrossing" : Band(e.FirstMin).ToString())
                     .Append("/risingReviewLocal-pending=").Append(e.RisingLocal).Append('|').Append(e.RisingPending);
                 if (UsesNearGroundHold(Selected))
                     b.Append("/nearHoldFirstRiseLocal=").Append(e.NearHoldFirstRise).Append("/previousStepCandidate=").Append(e.PreviousStepCandidate);
@@ -396,6 +433,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     .Append("/firstNonzeroLocal-signedNormalNs-deltaWRadSec=").Append(f.FirstNonzero).Append('|').Append(N(f.NonzeroJ)).Append('|').Append(N(f.NonzeroKick));
             }
             _entryAudit?.Append(b);
+            AppendCrossings(b);
             return b.ToString();
         }
         private static string Milli(float value) => float.IsFinite(value)

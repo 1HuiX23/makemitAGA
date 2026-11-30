@@ -300,7 +300,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             float kneeOffAxisErrorDegrees,
             Vector3 kneeFlexionAxisWorld,
             Vector3 kneeRelativeCommandWorld,
-            bool loadedStanceEnvironmentEnabled, LegTurnStepEvidence legTurnEvidence, SwingKneeCandidate.Controller swingKnee = default)
+            bool loadedStanceEnvironmentEnabled, LegTurnStepEvidence legTurnEvidence, SwingKneeCandidate.Controller swingKnee = default, bool idleSource = false)
         {
             using var footTime = LandingObservationTiming.Run.Measure(LandingObservationTiming.Stage.FootFixed);
             if (!IsBuilt)
@@ -435,6 +435,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _rockingTetherCoupling.ObserveSettledPreLifecycle(_traceEnabled, fixedSequence,
                 _body, _lowerBody, _footAnkleAnchorLocal, _lowerAnkleAnchorLocal,
                 _report);
+            ObserveLeftRiseSettled(step,fixedSequence,lowerAnchorWorld.y,footAnchorWorld.y,legTurnEvidence);
             _supportEntityBoundary.RecordSettledNormalLoad(_traceEnabled, fixedSequence,
                 _rockingTetherCoupling.GetSettledNormalLoad(fixedSequence), _report);
 
@@ -507,7 +508,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 // current v0.4.0 exact static identity, a short same-Collider hold, and (v0.4.16.1) two consecutive
                 // current physical-sole geometry-ready samples before the collider may transition OFF->ON.
                 FootStanceOnlyAuthorizedContactLifecycle.EntryContext entryContext = default;
-                if (_stanceContactLifecycle.ContinuousEntry && !FormalStanceContactActive)
+                bool leftReleaseGeometry = _stanceContactLifecycle.Retention.Left &&
+                    _gameNativeGaitPhase.State == FootGameNativeLocomotionPhaseObserver.StateToSwing;
+                if (_stanceContactLifecycle.ContinuousEntry && (!FormalStanceContactActive || leftReleaseGeometry))
                 {
                     // Both rotations use this physical Lower read and the held Render packet above.
                     // The selected control minimum also scores expiry. This uses the held packet, without reading live source transforms.
@@ -520,7 +523,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     entryContext.FootAnchorY = footAnchorWorld.y;
                     entryContext.FootAnchorYValid = IsFinite(footAnchorWorld);
                     entryContext.LandingGoal = _groundReference.Current;
-                    // Reuse this Fixed's existing source receipt/classifier. These fields only select/describe a log window.
+                    // Use this solve's completed leg/source receipt for both the trace and the STEADY-only crossing gate.
                     entryContext.SourcePhase = legTurnEvidence.Matches(step, fixedSequence) &&
                         legTurnEvidence.Source.Matches(_report.RuntimeSourceContext) ? legTurnEvidence.SourcePhase : null;
                     entryContext.SourceFresh = fresh;
@@ -534,17 +537,20 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                             entryContext.ReceiverNormalResponse = legTurnEvidence.ReceiverNormalResponse;
                     }
                 }
+                PrepareReleaseFrame(step, fixedSequence, sampleAge, anchorError, footAnchorWorld, idleSource);
                 bool opportunityWasActive = FormalStanceContactActive;
                 bool leftReleaseProbe = _traceEnabled && LandingObservationTiming.Run.LeftReleaseProbe && _report.Side == "LEFT";
                 var transitionTrace = _traceEnabled ? LandingObservationTiming.Run.Transitions : null;
                 // Active formal steps bypass ordinary entry geometry. Hold the selected control orientation
                 // at the same PRE_N boundary for the right release trace, including its preceding support step.
                 Quaternion releaseControl = default;
-                if (transitionTrace != null && opportunityWasActive && TransitionSide == 1)
+                if (transitionTrace != null && TransitionSide == 1 && (opportunityWasActive || transitionTrace.WantsReleasedShoeGeometry))
                     releaseControl = lowerWorldRotation * ControlRelativeRotation;
                 int priorSupport = opportunityWasActive ? _contactShadow.AuthorizedColliderId : 0;
                 _formalBeforePulse = opportunityWasActive;
                 _pulsePriorFloor = priorSupport;
+                if (_traceEnabled && (_stanceContactLifecycle.Retention.Selected == LeftReleaseContact.Role.Retain || RightFormalTrace != null))
+                    _handoffAnchorDelta = footAnchorWorld - lowerAnchorWorld;
                 _pulseAnkle = footAnchorWorld;
                 _pulseRotation = footWorldRotation;
                 _pulseAge = sampleAge;
@@ -583,22 +589,22 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                         // A real missed stance may already have been counted before a failed native enable.
                         if (_stanceContactLifecycle.FirstMissThisStep)
                             ObserveLandingOpportunity(step, fixedSequence, sampleAge, anchorError, currentRelative,
-                                lowerAnchorWorld, footAnchorWorld, legTurnEvidence, opportunityWasActive, swingKnee, footWorldRotation, entryContext);
-                        if (LandingObservationTiming.Run.EarlyProbe) { _earlyWindow.Cut(); _rightThigh?.Cut(); _rightFootForecast?.Cut(RightFootForecastWindow.Interruption.Fault); _rightFootLanding?.Cut(RightFootLandingWindow.End.Fault); }
+                                lowerAnchorWorld, footAnchorWorld, legTurnEvidence, opportunityWasActive, entryContext);
                         _landingOpportunity.Fault();
                     }
                     _report.Finite = false;
                     return false;
                 }
 
+                ObserveLeftRiseBoundary(step,fixedSequence,legTurnEvidence,false);
                 if (opportunityEnabled)
                     ObserveLandingOpportunity(step, fixedSequence, sampleAge, anchorError, currentRelative,
-                        lowerAnchorWorld, footAnchorWorld, legTurnEvidence, opportunityWasActive, swingKnee, footWorldRotation, entryContext);
+                        lowerAnchorWorld, footAnchorWorld, legTurnEvidence, opportunityWasActive, entryContext);
 
                 // v0.4.1: exact-support contact shadow is the only low-level stage allowed to enable the Foot Collider.
                 // v0.4.7 only orchestrates this closed primitive by per-foot gait phase; the shadow still validates
                 // the authorized Collider object lifecycle and raycast identity every active FixedUpdate.
-                if (!_contactShadow.ObserveFixed(_traceEnabled, _report, !_stanceContactLifecycle.Precontact.Physical))
+                if (!_contactShadow.ObserveFixed(_traceEnabled, _report, !_stanceContactLifecycle.UnloadedCollider))
                 {
                     _report.Finite = false;
                     return false;
@@ -661,6 +667,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     _stanceFootNativeGravity.Enabled && _footCollisionDetectionMode.EnabledSpeculative &&
                     _stanceSupportAngular.Enabled))
                 {
+                    ObserveLeftRiseBoundary(step,fixedSequence,legTurnEvidence,true);
                     _report.Finite = false;
                     return false;
                 }
@@ -711,7 +718,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     ControlRelativeA,
                     ControlRelativeFF,
                     targetSampleAgeSeconds,
-                    _report))
+                    _report, _approachArm == null ? null : PrepareRightApproach(step,fixedSequence,legTurnEvidence,
+                        footAnchorWorld,lowerAnchorWorld,footWorldRotation,lowerWorldRotation,gaitReferenceUp)))
                 {
                     _report.Finite = false;
                     return false;
@@ -781,13 +789,17 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 }
 
                 _controlEvidence.CompleteController(fixedSequence);
-                CompleteRightFootLanding(step);
+                if (!CompleteRightCrossing(step, fixedSequence, footAnchorWorld, lowerAnchorWorld, footWorldRotation, legTurnEvidence))
+                {
+                    _report.Finite = false;
+                    return false;
+                }
                 if (leftReleaseProbe)
                     ObserveLeftRelease(step, fixedSequence, sampleAge, opportunityWasActive, priorSupport,
                         leftFrame, legTurnEvidence);
                 if (transitionTrace != null)
                     CaptureTransitionStep(transitionTrace, step, fixedSequence, fresh, heldDepth, sampleAge, opportunityWasActive,
-                        priorSupport, footAnchorWorld, lowerAnchorWorld, footPointVelocity, footWorldRotation, legTurnEvidence, entryContext, releaseControl);
+                        priorSupport, footAnchorWorld, lowerAnchorWorld, footPointVelocity, footWorldRotation, lowerWorldRotation, lowerPointVelocity, legTurnEvidence, entryContext, releaseControl, gaitReferenceUp);
                 // V041210 exports existing strong/geometry evidence at the SAME completion boundary.
                 // Preparing a reference earlier does not enable a collider or qualify a load.
                 bool supportWitness = expectedDynamic && _stanceContactLifecycle.Enabled && _stanceContactLifecycle.Finite &&
@@ -816,6 +828,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         public void BeginTrace(PelvisRunScope scope = PelvisRunScope.DynamicLegFreeSpace)
         {
             _traceEnabled = true;
+            _handoffAudit = null; _controlHandoff = default; HeightControl = new LeftHandoffActuation(); _handoffGeometryStep = default; _handoffGeometryLocal = 0;
             _turnEvents.Reset(scope);
             _relativeReference.ResetTrace();
             _groundReference.ResetTrace();
@@ -844,8 +857,6 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _stanceContactLifecycle.ResetTrace(_report);
             _landingOpportunity.Reset();
             _leftRelease = null;
-            _parentHeight = null; _rightAnkle = null; _rightThigh = null; _rightFootForecast = null; _rightFootLanding = null;
-            _earlyWindow.Reset(); _earlyObserved = false;
             _report.LandingOpportunitySummary = "TRACE_ACTIVE_SUMMARY_AT_STOP";
 
             _stanceLowerGroundAuthority.ResetTrace(_report);
@@ -875,23 +886,18 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _gameNativeGaitPhase.EndTrace(_report);
             _stanceContactLifecycle.EndTrace(_report);
             _landingOpportunity.Seal();
-            _report.LandingOpportunitySummary = _landingOpportunity.Summary() + _stanceContactLifecycle.Precontact.Summary() + (_earlyObserved ? _earlyWindow.Summary() : "");
+            _report.LandingOpportunitySummary = _landingOpportunity.Summary() + _stanceContactLifecycle.Precontact.Summary() + _stanceContactLifecycle.Retention.Summary();
+
+            if (_handoffAudit != null)
+            {
+                _report.LandingOpportunitySummary += _handoffAudit.Seal();
+            }
 
             if (_leftRelease != null)
             {
                 _leftRelease.Seal();
                 _report.LandingOpportunitySummary += _leftRelease.Summary();
             }
-            if (_earlyObserved && _report.Side=="RIGHT")
-            {
-                _report.LandingOpportunitySummary += (_rightAnkle ?? new RightAnkleWindow()).Summary();
-                _report.LandingOpportunitySummary += (_rightThigh ?? new RightThighWindow()).Summary();
-                _report.LandingOpportunitySummary += (_rightFootForecast ?? new RightFootForecastWindow()).Summary();
-                _report.LandingOpportunitySummary += (_rightFootLanding ?? new RightFootLandingWindow()).Summary();
-            }
-            if (_earlyObserved && _report.Side=="LEFT")
-                _report.LandingOpportunitySummary += _parentHeight?.Summary() ?? ParentHeightProbe.Trace.EmptySummary;
-
             _stanceLowerGroundAuthority.EndTrace(_report);
             _stanceFootNativeGravity.EndTrace(_report);
             _targetAccelerationPersistenceConditioner.CopyToReport(_report);
@@ -1081,7 +1087,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             get
             {
                 if (!IsBuilt) return FreeSpaceBoundaryIssue.MissingFoundation;
-                if (_groundReference.KneeProgressSelected || _relativeReference.GroundTrajectorySelected || _loadAdmission.Selected || _groundReference.Enabled || _stanceContactLifecycle.Enabled || _stanceContactLifecycle.ContinuousEntry || _stanceContactLifecycle.EntryRecovery || !_stanceContactLifecycle.Finite ||
+                if (_groundReference.KneeProgressSelected || _relativeReference.GroundTrajectorySelected || _loadAdmission.Selected || _groundReference.Enabled || _stanceContactLifecycle.Enabled || _stanceContactLifecycle.ContinuousEntry || _stanceContactLifecycle.EntryRecovery || _stanceContactLifecycle.Retention.Selected != LeftReleaseContact.Role.Off || !_stanceContactLifecycle.Finite ||
                     _contactShadow.Arm != FootQualifiedContactShadow.ArmA || _contactShadow.Active || !_contactShadow.Finite)
                     return FreeSpaceBoundaryIssue.ContactAuthorization;
                 if (_stanceContactFrictionIsolation.Arm != FootStanceContactFrictionIsolation.ArmA || !_stanceContactFrictionIsolation.Finite)
@@ -1255,23 +1261,27 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         // A precontact callback is a real collision. Only a later formal ENTER/STAY can seed stance loading.
         private bool FormalCallbackActive => FormalStanceContactActive && !_stanceContactLifecycle.AwaitingFormalCallback && _report.ContactShadowCurrentContactActive;
-        private bool FormalStanceContactActive => _contactShadow.Finite && _contactShadow.Active && !_stanceContactLifecycle.Precontact.Physical;
+        private bool FormalStanceContactActive => _contactShadow.Finite && _contactShadow.Active && !_stanceContactLifecycle.UnloadedCollider;
         internal bool ContactEntryContinuous => _stanceContactLifecycle.ContinuousEntry;
         internal RightFootPrecontact.Mode PrecontactMode => _stanceContactLifecycle.Precontact.Selected;
         internal bool ContactEntryRecovery => _stanceContactLifecycle.EntryRecovery;
-        internal void SelectContactEntryContinuous(bool enabled, bool recovery = false, bool groundReference = false, bool partialGround = false, bool loadAdmission = false, bool footTrajectory = false, bool footKneeProgress = false, RightFootPrecontact.Mode precontact = RightFootPrecontact.Mode.Off)
+        internal void SelectContactEntryContinuous(bool enabled, bool recovery = false, bool groundReference = false, bool partialGround = false, bool loadAdmission = false, bool footTrajectory = false, bool footKneeProgress = false, RightFootPrecontact.Mode precontact = RightFootPrecontact.Mode.Off, LeftReleaseContact.Role retention = LeftReleaseContact.Role.Off, string approachArm = null)
         {
             if (_traceEnabled || _collider == null || _collider.enabled || _contactShadow.Active)
                 throw new InvalidOperationException("CONTACT_ENTRY_SELECTION_REQUIRES_QUIESCED_TRACE_OFF");
             if (loadAdmission && !enabled) throw new InvalidOperationException("LOAD_ADMISSION_REQUIRES_CONTINUOUS_CONTACT");
-            _stanceContactLifecycle.SelectContinuousEntry(enabled, _report, recovery);
-            _stanceContactLifecycle.Precontact.Select(RightFootPrecontact.ForFoot(
-                enabled && loadAdmission ? precontact : RightFootPrecontact.Mode.Off, _report.Side));
-            _loadAdmission.Select(loadAdmission);
             if (footKneeProgress && !footTrajectory)
                 throw new InvalidOperationException("KNEE_PROGRESS_REQUIRES_COMMON_FOOT_TRAJECTORY");
             if (footTrajectory && (!enabled || !groundReference || !partialGround))
                 throw new InvalidOperationException("FOOT_GROUND_TRAJECTORY_REQUIRES_JOINT_CONTACT_INPUT");
+            _stanceContactLifecycle.SelectContinuousEntry(enabled, _report, recovery);
+            _releaseTrace = null;
+            _approachArm = enabled && loadAdmission && retention == LeftReleaseContact.Role.Peer && _report.Side == "RIGHT" ? approachArm : null;
+            _stanceContactLifecycle.Precontact.Select(RightFootPrecontact.ForFoot(
+                enabled && loadAdmission ? precontact : RightFootPrecontact.Mode.Off, _report.Side), RightFootPrecontact.CrossingForArm(_approachArm));
+            _approachLowerId = _approachArm != null && _lowerBody != null ? _lowerBody.GetInstanceID() : 0;
+            _stanceContactLifecycle.Retention.Select(enabled && loadAdmission ? retention : LeftReleaseContact.Role.Off);
+            _loadAdmission.Select(loadAdmission);
             _groundReference.Select(enabled, groundReference, partialGround); ClearKneeFootGroundPacket();
             _relativeReference.SelectGroundTrajectory(footTrajectory);
             _groundReference.SelectKneeProgress(footKneeProgress);
@@ -1290,6 +1300,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         internal void DisableStanceContactLifecycle()
         {
+            _releaseTrace = null;
             _groundReference.DisablePreserveTrace(); _relativeReference.DisableGroundTrajectoryPreserveTrace(); ClearKneeFootGroundPacket();
             _loadAdmission.DisablePreserveTrace();
             _stanceFootNativeGravity.QuiescePreserveTrace(_body, _report, out _);
@@ -1299,6 +1310,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         internal bool QuiesceStanceContactLifecyclePreserveTrace(out string error)
         {
+            _releaseTrace = null;
             _groundReference.DisablePreserveTrace(); _relativeReference.DisableGroundTrajectoryPreserveTrace(); ClearKneeFootGroundPacket();
             _loadAdmission.DisablePreserveTrace();
             _ankleConstraint.QuiesceStancePlanarDamping(_report);
@@ -1335,26 +1347,74 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         internal bool NotifyContactShadowCollision(string phase, Collision collision)
         {
-            bool ok = _contactShadow.NotifyCollision(phase, collision, _report, !_stanceContactLifecycle.Precontact.Physical);
+            bool ok = _contactShadow.NotifyCollision(phase, collision, _report, !_stanceContactLifecycle.UnloadedCollider);
             var pre = _stanceContactLifecycle.Precontact;
             if (ok && _contactShadow.LastCallbackWasAuthorized)
             {
-                bool physicalPreview = pre.Physical;
+                bool physicalPreview = _stanceContactLifecycle.UnloadedCollider;
                 int local = _report.FixedUpdateSequence;
                 int support = _contactShadow.AuthorizedColliderId;
+                var guard = _stanceContactLifecycle.Retention;
+                var rightAudit = RightFormalTrace;
+                if (phase == "EXIT")
+                {
+                    guard.FormalExit(_report.RuntimeContext, local, support);
+                    var exitFrame = _stanceContactLifecycle.RetentionFrame;
+                    if (exitFrame.Step.Matches(_report.RuntimeContext) && exitFrame.Local==local)
+                    {
+                        if (physicalPreview && pre.Physical) rightAudit?.LandingPhase?.PreviewCallback(exitFrame,support,phase,float.NaN);
+                        rightAudit?.Callback(exitFrame, support, physicalPreview, phase, float.NaN);
+                        HeightControl.ObserveCallback(exitFrame,support,physicalPreview,phase,float.NaN);
+                        if (_handoffAudit?.Listening==true) _handoffAudit.Callback(exitFrame,support,physicalPreview,phase,float.NaN);
+                    }
+                    else
+                    {
+                        if (physicalPreview && pre.Physical) rightAudit?.LandingPhase?.UnmatchedPreview();
+                        rightAudit?.UnmatchedCallback();
+                    }
+                }
                 if (phase == "ENTER" || phase == "STAY")
                 {
                     LandingObservationTiming.Run.Transitions?.NoteContact(TransitionSide, _report.RuntimeContext, local, support, physicalPreview);
-                    if (physicalPreview || pre.NeedsFormalImpact(support))
+                    if (FormalStanceContactActive)
+                        guard.FormalHit(_report.RuntimeContext, local, support);
+                    var receiptFrame = _stanceContactLifecycle.RetentionFrame;
+                    bool releaseReceipt = (guard.Physical || guard.FollowingFormal) && receiptFrame.Step.Matches(_report.RuntimeContext) &&
+                        receiptFrame.Local == local && receiptFrame.Floor == support;
+                    bool auditReceipt = _handoffAudit?.Listening == true && receiptFrame.Step.Matches(_report.RuntimeContext) && receiptFrame.Local == local;
+                    bool rightReceipt = rightAudit?.ListeningForCallbacks == true && !physicalPreview &&
+                        receiptFrame.Step.Matches(_report.RuntimeContext) && receiptFrame.Local == local;
+                    bool preReceipt = pre.Physical || pre.NeedsFormalImpact(support);
+                    float impulse = float.NaN;
+                    if (releaseReceipt || auditReceipt || rightReceipt || preReceipt)
+                        try { impulse = collision.impulse.y; } catch { }
+                    if (physicalPreview && pre.Physical)
+                    {
+                        if (receiptFrame.Step.Matches(_report.RuntimeContext) && receiptFrame.Local==local)
+                            rightAudit?.LandingPhase?.PreviewCallback(receiptFrame,support,phase,impulse);
+                        else rightAudit?.LandingPhase?.UnmatchedPreview();
+                    }
+                    if (rightReceipt) rightAudit.Callback(receiptFrame, support, false, phase, impulse);
+                    else rightAudit?.UnmatchedCallback();
+                    if (releaseReceipt || auditReceipt)
+                    {
+                        if (releaseReceipt)
+                        {
+                            guard.Callback(receiptFrame, impulse);
+                            HeightControl.ObserveCallback(receiptFrame,support,physicalPreview,phase,impulse);
+                        }
+                        if (auditReceipt) _handoffAudit.Callback(receiptFrame, support, physicalPreview, phase, impulse);
+                    }
+                    if (preReceipt)
                     {
                         Vector3? before = physicalPreview ? pre.PreSolveW : _mechanicalReaction.PreSolveAngularVelocity(local);
-                        float normalImpulse = float.NaN, deltaW = float.NaN;
-                        try { normalImpulse = collision.impulse.y; } catch { }
+                        float deltaW = float.NaN;
                         try { if (before.HasValue) deltaW = (_body.angularVelocity - before.Value).magnitude; } catch { }
-                        if (physicalPreview) pre.Callback(local, support, normalImpulse, deltaW);
-                        else pre.FormalCallback(local, support, normalImpulse, deltaW);
+                        if (physicalPreview) pre.Callback(local, support, impulse, deltaW,receiptFrame);
+                        else pre.FormalCallback(local, support, impulse, deltaW);
                     }
-                    if (FormalStanceContactActive) _stanceContactLifecycle.ObserveFormalCallback();
+                    if (FormalStanceContactActive && (!guard.FollowingFormal || guard.FormalCallbackMatches(_report.RuntimeContext, local, support)))
+                        _stanceContactLifecycle.ObserveFormalCallback();
                 }
                 if (physicalPreview) { UpdateStaticState(); return true; }
             }
@@ -1433,15 +1493,71 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             // Called by SingleLeg only after V04200, V04210 and Lower native-gravity scheduling have completed
             // for this Fixed step. Solver readback is a production contract; the joined ledger remains diagnostic-only.
             bool exactAuthorizedStance = ExactAuthorizedStanceSupportLoadEligible;
-            var precontact = _stanceContactLifecycle.Precontact;
-            if (precontact.Physical && !precontact.CheckUnloaded(fixedSequence,
-                exactAuthorizedStance || _loadAdmission.Eligible || _body.useGravity || _lowerBody.useGravity ||
-                upperBody == null || upperBody.useGravity || upperWeightApplied || selfWeightTransferApplied ||
-                _stanceFootNativeGravity.CurrentApplied || legReport.StanceLowerNativeGravityCurrentApplied ||
-                legReport.StanceFootLowerReciprocalCurrentApplied))
+            if (legReport.LeftStaticWeightCommand.Reduced &&
+                (!PelvisRunScopes.HasHipCoupling(scope) || RetentionRole != LeftReleaseContact.Role.Retain ||
+                ReadScheduledFootLoads(fixedSequence, exactAuthorizedStance, legReport, upperBody, upperWeightApplied,
+                    selfWeightTransferApplied) != (LeftHandoffAudit.Load.Full | LeftHandoffAudit.Load.ReducedTransfer)))
             {
                 _report.Finite = false;
-                _report.Detail = "RIGHT_PRECONTACT_UNEXPECTED_SCHEDULED_LOAD";
+                _report.Detail = "LEFT_STATIC_WEIGHT_RECEIPT_INVALID";
+                return false;
+            }
+            var precontact = _stanceContactLifecycle.Precontact;
+            var retention = _stanceContactLifecycle.Retention;
+            bool provedUnloaded = false;
+            if (precontact.Physical || retention.Physical)
+            {
+                bool loadWritten = exactAuthorizedStance || _loadAdmission.Eligible || _body.useGravity || _lowerBody.useGravity ||
+                    upperBody == null || upperBody.useGravity || upperWeightApplied || selfWeightTransferApplied ||
+                    _stanceFootNativeGravity.CurrentApplied || legReport.StanceLowerNativeGravityCurrentApplied ||
+                    legReport.StanceFootLowerReciprocalCurrentApplied;
+                provedUnloaded = !loadWritten && _report.RuntimeContext.Matches(step) &&
+                    LastCompletedControlFixedSequence == fixedSequence && legReport.KneeSupportReaction != null &&
+                    legReport.KneeSupportReaction.CurrentFixed == fixedSequence && !legReport.KneeSupportReaction.CurrentApplied &&
+                    !legReport.KneeSupportReaction.CurrentNormalConstraint && legReport.StanceLowerNativeGravityCurrentScheduledFixed == 0 &&
+                    legReport.StanceLowerSelfWeightTransferCurrentFixed == 0 && _report.StanceFootNativeGravityCurrentScheduledFixed == 0 &&
+                    _contactShadow.Active && _contactShadow.RuntimeContractValid(_collider) &&
+                    _contactShadow.AuthorizedCollider != null && _contactShadow.AuthorizedCollider == _soleRequalification.CurrentGroundCollider &&
+                    (!PelvisRunScopes.HasHipCoupling(scope) || (legTurnEvidence.Matches(step,fixedSequence) &&
+                        legTurnEvidence.Source.Matches(_report.RuntimeSourceContext) && UpperSelfWeightSupportNormalLoadTransferIsolation.DynamicCommandMatches(
+                            legReport.UpperSelfWeightSupport, legReport, _report, fixedSequence, false)));
+            }
+            if (retention.Physical && !retention.VerifyUnloaded(step, fixedSequence, provedUnloaded))
+            {
+                _report.Finite = false;
+                _report.Detail = "LEFT_RELEASE_UNLOADED_RECEIPT_INVALID";
+                return false;
+            }
+            bool retainedLoad = false;
+            if (retention.FollowingFormal)
+            {
+                retainedLoad = exactAuthorizedStance && !legReport.LeftStaticWeightCommand.Reduced && _collider.enabled &&
+                    _body.useGravity && _report.StanceFootNativeGravityCurrentApplied && _report.StanceFootNativeGravityCurrentScheduledFixed == fixedSequence &&
+                    _lowerBody.useGravity && legReport.StanceLowerNativeGravityCurrentApplied && legReport.StanceLowerNativeGravityCurrentScheduledFixed == fixedSequence &&
+                    upperBody != null && upperBody.useGravity && upperWeightApplied && selfWeightTransferApplied &&
+                    legReport.StanceLowerSelfWeightTransferCurrentFixed == fixedSequence && UpperSelfWeightSupportNormalLoadTransferIsolation.DynamicCommandMatches(
+                        legReport.UpperSelfWeightSupport, legReport, _report, fixedSequence, true) &&
+                    legReport.KneeSupportReaction.CurrentApplied && legReport.KneeSupportReaction.CurrentNormalConstraint && legReport.KneeSupportReaction.CurrentFixed == fixedSequence;
+                retention.ObserveLoad(_stanceContactLifecycle.RetentionFrame, retainedLoad);
+            }
+            if (_traceEnabled && PelvisRunScopes.HasHipCoupling(scope) && retention.Selected == LeftReleaseContact.Role.Retain)
+                AuditLeftHandoff(step, fixedSequence, exactAuthorizedStance, retainedLoad, legReport, upperBody,
+                    upperWeightApplied, selfWeightTransferApplied, sourceMotionPhase);
+            var rightAudit = RightFormalTrace;
+            if (PelvisRunScopes.HasHipCoupling(scope))
+                ObserveLeftRisePre(step,fixedSequence,exactAuthorizedStance,legReport,upperBody,upperWeightApplied,selfWeightTransferApplied,legTurnEvidence);
+            if (rightAudit != null && PelvisRunScopes.HasHipCoupling(scope))
+            {
+                _brakePeerStep=step; _brakePeerLocal=fixedSequence;
+                _brakePeerExact=exactAuthorizedStance; _brakePeerUpper=upperWeightApplied; _brakePeerLower=selfWeightTransferApplied;
+                ObserveRightFormal(rightAudit, step, fixedSequence, exactAuthorizedStance, legReport, upperBody,
+                    upperWeightApplied, selfWeightTransferApplied, legTurnEvidence.Matches(step, fixedSequence) &&
+                    legTurnEvidence.Source.Matches(_report.RuntimeSourceContext) ? legTurnEvidence.SourcePhase : null);
+            }
+            if (precontact.Physical && !precontact.CheckUnloaded(fixedSequence, !provedUnloaded))
+            {
+                _report.Finite = false;
+                _report.Detail = "RIGHT_PRECONTACT_UNLOADED_RECEIPT_INVALID";
                 return false;
             }
             bool footGravityScheduled = _report.StanceFootNativeGravityCurrentApplied &&

@@ -10,6 +10,7 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
         internal int Epoch, Sequence;
         internal float Time, Dt;
         internal bool Valid => Epoch > 0 && Sequence > 0 && Finite(Time) && Finite(Dt) && Dt >= 0f;
+        internal static bool MeasuredMotionInterval(float dt) => dt >= .001f && dt <= .0501f;
         internal bool Matches(SourceStepContext other) => Valid && other.Valid && Epoch == other.Epoch &&
             Sequence == other.Sequence && Time == other.Time && Dt == other.Dt;
         private static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);

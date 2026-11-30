@@ -37,7 +37,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 bool footKneeProgress = kneeGroundTarget;
                 bool loadAdmission = continuousEntry; // V041200: both arms retain v119 B admission.
                 var precontact = footTrajectory ? RightFootPrecontact.ForArm(_torso.PelvisReceiverControl.Arm) : RightFootPrecontact.Mode.Off;
-                if (!PrecontactMatches(precontact) ||
+                string releaseArm = footTrajectory ? _torso.PelvisReceiverControl.Arm : null;
+                if (!PrecontactMatches(precontact) || _primary.RetentionRole != LeftReleaseContact.SelectRole(releaseArm, PrimarySide) ||
+                    _secondary.RetentionRole != LeftReleaseContact.SelectRole(releaseArm, SecondarySide) ||
                     _primary.ContactEntryContinuous != continuousEntry || _secondary.ContactEntryContinuous != continuousEntry ||
                     _primary.ContactEntryRecovery != recoveryEntry || _secondary.ContactEntryRecovery != recoveryEntry ||
                     _primary.StanceLoadAdmissionSelected != loadAdmission || _secondary.StanceLoadAdmissionSelected != loadAdmission ||

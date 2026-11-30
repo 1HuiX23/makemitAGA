@@ -46,8 +46,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
     {
         internal const string Mode = "SOLE_FRAME_ANKLE_ROM_GROUND_READINESS_READ_ONLY_V03561";
 
-        private const float GroundProbeLiftMeters = 0.080f;
-        private const float GroundProbeBelowMeters = 0.250f;
+        private const float GroundProbeLiftMeters = FootBoxGeometry.ProbeLiftMeters;
+        private const float GroundProbeBelowMeters = FootBoxGeometry.ProbeBelowMeters;
         private const float GroundNormalDotMin = 0.65f;
         private const float GroundReadyAbsClearanceMeters = 0.025f;
         private const float GroundReadySpreadMeters = 0.025f;
@@ -108,8 +108,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             referenceUp.Normalize();
 
             float bottomY = colliderCenterLocal.y - colliderSizeLocal.y * 0.5f;
-            float x = colliderSizeLocal.x * 0.40f;
-            float z = colliderSizeLocal.z * 0.40f;
+            float x = colliderSizeLocal.x * FootBoxGeometry.ProbeSizeFraction;
+            float z = colliderSizeLocal.z * FootBoxGeometry.ProbeSizeFraction;
             GroundHit centerHit = ProbePoint(soleFrame.TransformPoint(new Vector3(colliderCenterLocal.x, bottomY, colliderCenterLocal.z)), referenceUp, sourceFoot, targetRoot, ownerRoot);
             GroundHit toeHit = ProbePoint(soleFrame.TransformPoint(new Vector3(colliderCenterLocal.x, bottomY, colliderCenterLocal.z + z)), referenceUp, sourceFoot, targetRoot, ownerRoot);
             GroundHit heelHit = ProbePoint(soleFrame.TransformPoint(new Vector3(colliderCenterLocal.x, bottomY, colliderCenterLocal.z - z)), referenceUp, sourceFoot, targetRoot, ownerRoot);
@@ -473,8 +473,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             Vector3 center = footCollider.center;
             Vector3 size = footCollider.size;
             float bottomY = center.y - size.y * 0.5f;
-            float x = size.x * 0.40f;
-            float z = size.z * 0.40f;
+            float x = size.x * FootBoxGeometry.ProbeSizeFraction;
+            float z = size.z * FootBoxGeometry.ProbeSizeFraction;
 
             Transform pose = footBody.transform;
             GroundHit centerHit = ProbePoint(pose.TransformPoint(new Vector3(center.x, bottomY, center.z)), referenceUp, sourceFoot, targetRoot, ownerRoot);

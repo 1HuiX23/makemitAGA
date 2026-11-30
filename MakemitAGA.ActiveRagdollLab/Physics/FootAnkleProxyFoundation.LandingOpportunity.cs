@@ -6,8 +6,6 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
     internal sealed partial class FootAnkleProxyFoundation
     {
         private readonly FootLandingOpportunityAudit _landingOpportunity = new FootLandingOpportunityAudit();
-        private readonly EarlyLandingWindow _earlyWindow = new EarlyLandingWindow();
-        private bool _earlyObserved;
         private static FootLandingOpportunityAudit.Phase LandingPhase(string gait) =>
             gait == FootGameNativeLocomotionPhaseObserver.StateStance ? FootLandingOpportunityAudit.Phase.Stance :
             gait == FootGameNativeLocomotionPhaseObserver.StateToStance ? FootLandingOpportunityAudit.Phase.Approach :
@@ -15,7 +13,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             gait == FootGameNativeLocomotionPhaseObserver.StateToSwing ? FootLandingOpportunityAudit.Phase.Lift : FootLandingOpportunityAudit.Phase.Unknown;
 
         private void ObserveLandingOpportunity(PhysicsStepContext step, int localFixed, float age, float gap,
-            Quaternion actualRelative, Vector3 lowerAnkle, Vector3 footAnkle, in LegTurnStepEvidence leg, bool wasActive, SwingKneeCandidate.Controller swingKnee, Quaternion footWorldRotation,
+            Quaternion actualRelative, Vector3 lowerAnkle, Vector3 footAnkle, in LegTurnStepEvidence leg, bool wasActive,
             in FootStanceOnlyAuthorizedContactLifecycle.EntryContext entry)
         {
             var timing = LandingObservationTiming.Run;
@@ -25,11 +23,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             {
                 string gait = _gameNativeGaitPhase.State;
                 var phase = LandingPhase(gait);
-                if (timing.EarlyProbe) _earlyObserved = true;
                 if (wasActive && timing.Compact)
                 {
                     // Active steps need only the original clock and gait edge for the next inactive step.
-                    if (timing.EarlyProbe) { _earlyWindow.Cut(); _rightAnkle?.Cut(); _rightThigh?.Cut(); _rightFootForecast?.Cut(RightFootForecastWindow.Interruption.ActiveAtEntry); _rightFootLanding?.Cut(RightFootLandingWindow.End.Active); }
                     _landingOpportunity.ObserveActive(step, _report.RuntimeSourceContext, localFixed,
                         phase, _gameNativeGaitPhase.CurrentStrongStanceSample, FormalStanceContactActive);
                     return;
@@ -54,7 +50,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     SupportId = g.SupportId, FloorCenter = g.FloorCenter, FloorHalf = g.FloorHalf,
                     Gait = phase, SourceMotion = FootLandingOpportunityAudit.ClassifySource(legMatches ? leg.SourcePhase : null),
                     WasActive = wasActive, NowActive = FormalStanceContactActive, PrecontactOrigin = _stanceContactLifecycle.PrecontactEventOrigin, FootSide = _report.Side, Strong = _gameNativeGaitPhase.CurrentStrongStanceSample,
-                    DepthLatchFixed = _stanceContactLifecycle.FirstMissDepthFixed, FirstMiss = _stanceContactLifecycle.FirstMissThisStep, MissInProgress = _stanceContactLifecycle.MissInProgress,
+                    CurrentDepthLatch = _stanceContactLifecycle.CurrentDepthLatch, DepthLatchFixed = _stanceContactLifecycle.FirstMissDepthFixed,
+                    FirstMiss = _stanceContactLifecycle.FirstMissThisStep, MissInProgress = _stanceContactLifecycle.MissInProgress,
                     OrdinaryEnabled = _stanceContactLifecycle.OrdinaryEnabledThisStep,
                     RecoveryEnabled = _stanceContactLifecycle.RecoveryEnabledThisStep,
                     Identity = _report.ContactIdentityCurrentQualified && g.SupportId != 0 &&
@@ -77,104 +74,24 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     AnkleHeights = new Vector3(g.SourceAnkleY, lowerAnkle.y, footAnkle.y),
                     RawHipY = rawY, ReferenceHipY = referenceY, ActualHipY = actualY
                 };
-                RightKneePivot.Frame pivot = default;
-                if (timing.EarlyProbe)
+                var landingPhase = RightFormalTrace?.LandingPhase;
+                if (landingPhase?.Tracking == true)
                 {
-                    sample.ParentHeightMeasured = true;
-                    sample.EarlyFoot = EarlyLandingWindow.Side(_report.Side);
                     try
                     {
-                        sample.EarlySignal = _earlyWindow.Observe(sample, sample.EarlyFoot);
-                        sample.EarlyOrigin = _earlyWindow.Origin;
-                        sample.RightWarningOrigin = _earlyWindow.RightWarningOrigin;
-                        sample.ParentHeightRequested = _earlyWindow.HeightTrial;
-                        if (sample.EarlyFoot == EarlyLandingWindow.Foot.Right)
-                        {
-                            pivot = CaptureRightKneePivot(sample, leg, g, lowerAnkle, footAnkle, footWorldRotation);
-                            ObserveRightAnkle(sample,leg,swingKnee,lowerAnkle,footAnkle,actualRelative,controlRelative);
-                            sample.RightThigh = ObserveRightThigh(sample, pivot);
-                            ObserveRightFootForecast(sample, leg, g, lowerAnkle, footAnkle, footWorldRotation);
-                        }
-                        if (sample.ParentHeightRequested)
-                        {
-                            _parentHeight ??= new ParentHeightProbe.Trace();
-                            _parentHeight.Begin(new ParentHeightProbe.Request(sample,sample.EarlyOrigin,
-                                _earlyWindow.HeightLoss,_earlyWindow.FollowChange));
-                        }
-                        if (EarlyLandingWindow.LeftTrial(sample.EarlySignal))
-                        {
-                            using var probeTime = timing.Measure(LandingObservationTiming.Stage.EarlyKneeProbe);
-                            sample.SwingCandidate = CompareEarlyKnee(sample, leg, swingKnee, lowerAnkle, footAnkle, actualRelative, controlRelative);
-                            _earlyWindow.Record(sample.SwingCandidate.Reason);
-                        }
+                        var lifecycle = _stanceContactLifecycle;
+                        var f = lifecycle.RetentionFrame;
+                        f.Floor = _supportSurface != null && _supportSurface.MainRoomBox ? _supportSurface.SelectedId : 0;
+                        var precontact = lifecycle.Precontact;
+                        var close = precontact.ClosedOn(step, localFixed, out int origin);
+                        if (precontact.Physical) origin = precontact.LinkedOrigin;
+                        landingPhase.Observe(f, sample, origin, precontact.Physical, close, _handoffAnchorDelta);
                     }
-                    catch
-                    {
-                        _earlyWindow.Fault(); _rightAnkle?.Cut(); _rightThigh?.Cut(); _rightFootForecast?.Cut(RightFootForecastWindow.Interruption.Fault);
-                        if (EarlyLandingWindow.LeftTrial(sample.EarlySignal))
-                        { sample.SwingCandidate.Reason = SwingKneeCandidate.Status.Fault; _earlyWindow.Record(sample.SwingCandidate.Reason); }
-                    }
-                    if (sample.EarlyFoot == EarlyLandingWindow.Foot.Right)
-                        ObserveRightFootLanding(ref sample, g, entry, lowerAnkle, footAnkle, footWorldRotation);
+                    catch { landingPhase.Fault(); }
                 }
-                _landingOpportunity.Observe(sample, timing.History, pivot);
+                _landingOpportunity.Observe(sample, timing.History);
             }
-            catch { if (timing.EarlyProbe) { _earlyWindow.Fault(); _rightAnkle?.Cut(); _rightThigh?.Cut(); _rightFootForecast?.Cut(RightFootForecastWindow.Interruption.Fault); _rightFootLanding?.Cut(RightFootLandingWindow.End.Fault); } _landingOpportunity.Fault(); } // Optional diagnostics never interrupt or grant control.
-        }
-
-        private KneeGroundTarget.Geometry SwingGeometry(in FootLandingOpportunityAudit.Sample sample,
-            in LegTurnStepEvidence leg, Vector3 hip, Quaternion upper, Quaternion lower, Vector3 lowerAnkle, Vector3 scale)
-        {
-            return new KneeGroundTarget.Geometry
-            {
-                Hip = hip, Upper = upper, UpperSpan = leg.UpperLocalSpan,
-                LowerSpan = Quaternion.Inverse(lower) * (lowerAnkle - leg.PhysicalLowerKnee),
-                FootRelative = _sampledSourceRelative, FootBindRelative = _bindSourceRelative,
-                Center = Vector3.Scale(_collider.center - _footAnkleAnchorLocal, scale),
-                Half = Vector3.Scale(_collider.size, scale) * .5f,
-                FloorCenter = sample.FloorCenter, FloorHalf = sample.FloorHalf
-            };
-        }
-
-        private SwingKneeCandidate.Result CompareEarlyKnee(in FootLandingOpportunityAudit.Sample sample, in LegTurnStepEvidence leg,
-            SwingKneeCandidate.Controller controller, Vector3 lowerAnkle, Vector3 footAnkle, Quaternion actualFoot, Quaternion selectedFoot)
-        {
-            var k = controller.Read();
-            var h = leg.HipNormalReference;
-            var receipt = new SwingKneeCandidate.Result { Reason = SwingKneeCandidate.Status.Unavailable };
-            receipt.HipModes = leg.Modes; receipt.RecoveryBits = leg.HipFeedforwardStateBits;
-            receipt.Handoff = leg.HipNormalRecoveryHandoffActive || leg.HipNormalRecoveryHandoffStarted;
-            receipt.HipReason = h.Matches(sample.Step) ? h.Reason : null;
-            receipt.KneeFeedforward = leg.KneeFeedforwardValid ? leg.KneeFeedforwardReason : null;
-            if (!leg.Matches(sample.Step,sample.Fixed) || !leg.Source.Matches(sample.Source) || !leg.KneeHeightsValid ||
-                !leg.LandingInput.Parent.Matches(sample.Step,sample.Source) || !k.Matches(sample.Step,sample.Source) ||
-                !_relativeReference.Active || !_relativeReference.Current.Source.Matches(sample.Source))
-            { receipt.Gate = "MISSING_LEG_KNEE_PARENT_OR_FOOT"; return receipt; }
-            var parent = leg.LandingInput.Parent;
-            var path = leg.HipGoalPath;
-            var basis = SwingKneeCandidate.EarlyHip(path,h,sample.Step,sample.Source,sample.Fixed,leg.Modes,receipt.Handoff);
-            if (basis == SwingKneeCandidate.HipPlacement.Missing || !_relativeReference.Finite)
-            { receipt.Gate = "MISSING_COMMITTED_PATH_OR_FOOT"; return receipt; }
-            if (basis == SwingKneeCandidate.HipPlacement.Unsupported)
-            { receipt.Reason = SwingKneeCandidate.Status.Protected; receipt.Gate = "STALE_OR_UNSUPPORTED_HIP"; return receipt; }
-            // The protected controller issued its own world R/W. Place that rotation at the
-            // settled mechanical parent anchor and retain the real PRE_N knee and ankle gap.
-            bool settled = basis == SwingKneeCandidate.HipPlacement.SettledParent;
-            receipt.HipBasis = settled ? "SETTLED_PARENT" : "RECEIVER_REFERENCE";
-            var hip = settled ? parent.ActualPoint : parent.ReferencePoint;
-            var upperGoal = path.Final; var measuredUpper = path.PhysicalUpper;
-            var lower = _lowerBody.rotation;
-            var scale = _collider.transform.lossyScale;
-            if (!IsFinite(scale) || scale.x<=0f || scale.y<=0f || scale.z<=0f)
-                { receipt.Reason = SwingKneeCandidate.Status.Geometry; receipt.Gate = "COLLIDER_SCALE"; return receipt; }
-            var g = SwingGeometry(sample,leg,hip,upperGoal,lower,lowerAnkle,scale);
-            var pose = new SwingKneeCandidate.Pose { Reference=g, PhysicalKnee=leg.PhysicalLowerKnee, AnkleGap=footAnkle-lowerAnkle,
-                Axis=controller.Axis, AllowExtension=controller.AllowExtension, HipW=leg.HipTargetW, PhysicalUpper=measuredUpper,
-                PhysicalLower=lower, PhysicalFootRelative=actualFoot, SelectedFoot=selectedFoot, ObservedBox=sample.Min, LowerAnkleY=lowerAnkle.y };
-            var result = SwingKneeCandidate.Evaluate(pose,k,sample.Step,sample.Source,measureRoom: true);
-            result.HipBasis = receipt.HipBasis; result.HipReason = receipt.HipReason; result.HipModes = receipt.HipModes;
-            result.RecoveryBits = receipt.RecoveryBits; result.Handoff = receipt.Handoff; result.KneeFeedforward = receipt.KneeFeedforward;
-            return result;
+            catch { _landingOpportunity.Fault(); }
         }
     }
 }

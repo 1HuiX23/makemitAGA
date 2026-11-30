@@ -51,13 +51,10 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
         private static string _completedAnkleTestSnapshot => _ankleTest?.Session.CompletedSnapshot;
         private static string _completedAnkleTestSummary => _ankleTest?.Session.CompletedSummary;
         private static string _lastRejectedAnkleSetup => _ankleTest?.Session.RejectedSnapshot;
-        private static string _deferredCompletedOutput;
+        private static readonly DeferredStopOutput _completedOutput = new DeferredStopOutput();
         internal static void FlushDeferredDiagnostics()
         {
-            string output = _deferredCompletedOutput;
-            if (output == null) return;
-            _deferredCompletedOutput = null;
-            _logger?.LogInfo(output);
+            if (_completedOutput.Pending) _completedOutput.Flush(_logger==null ? null : _logger.LogInfo);
         }
         private static AutomaticStopNotice _automaticStop = new AutomaticStopNotice();
         private static string BoneAuditPath => Path.Combine(Paths.ConfigPath, "MakemitAGA.ActiveRagdollLab.BoneAudit.txt");
@@ -72,6 +69,7 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
         {
             if ((_cleanupPending || _proxy != null || _legChain != null) && !RollbackWithReceipt("reinitialize").Succeeded)
                 throw new InvalidOperationException("PREVIOUS_RUNTIME_RELEASE_INCOMPLETE");
+            FlushDeferredDiagnostics();
             _logger = logger;
             _profile = ActiveRagdollLabProfile.Load(logger);
             // A plugin reload can happen after the active scene's load event has already fired.
@@ -89,7 +87,6 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             _foundationWindow = new FoundationPoseWindow(); _completeFoundationSetup = null; _foundationPoseQualified = false;
             _ankleTest = new AnkleTestCoordinator(new AnkleRunPort());
             _lastTestScope = "PELVIS"; _pelvisScope = PelvisRunScope.TorsoPairOnly;
-            _deferredCompletedOutput = null;
             _automaticStop = new AutomaticStopNotice();
             LastRollbackSucceeded = true;
         }
@@ -694,10 +691,18 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             {
                 var session = _pelvisTest?.Session.OwnsScope == true ? _pelvisTest.Session :
                     _ankleTest?.Session.OwnsScope == true ? _ankleTest.Session : null;
-                session?.RecordAutomaticStop(owner, reason);
+                bool first = session?.RecordAutomaticStop(owner, reason) == true;
                 if (_automaticStop.Record(owner, reason, Clean(_sceneName) + "#" + _sceneHandle,
-                    session?.RunId ?? 0, session?.Arm ?? "PREPARATION_OR_FREE_SPACE"))
-                    _logger?.LogWarning("[ARL][AUTO_STOP_NOTICE] " + _automaticStop.Status());
+                    session?.RunId ?? 0, session?.Arm ?? "PREPARATION_OR_FREE_SPACE") && _logger != null)
+                {
+                    string message = "[ARL][AUTO_STOP_NOTICE] " + _automaticStop.Status();
+                    if (!first) { _logger.LogWarning(message); return; }
+                    long? stamp = session.FirstNoticeStamp;
+                    long begin = System.Diagnostics.Stopwatch.GetTimestamp();
+                    bool returned = false;
+                    try { _logger.LogWarning(message); returned = true; }
+                    finally { session.RecordFirstNoticeLogger(stamp, System.Diagnostics.Stopwatch.GetTimestamp()-begin, returned); }
+                }
             }
             catch { }
         }
@@ -771,7 +776,7 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             // surface allowed gravity to be switched on after arl_leg_drive(on), bypassing the start-time gate.
             // Keep the low-level switch for future feet/contact work, but fail closed while the active leg drive
             // depends on the frozen v0.2.122 contract.
-            if (enabled && ((_proxy != null && _proxy.DriveEnabled) || (_legChain != null && _legChain.AnyDriveEnabled)))
+            if (enabled && (_proxy.DriveEnabled || (_legChain != null && _legChain.AnyDriveEnabled)))
                 return "ARL gravity：拒绝开启。活动驱动的通用torso/leg gravity必须保持OFF；旧ankle承重仅由其内部exact-STANCE owner授权。请先停止当前测试或torso/leg drive。";
             string torso = _proxy.SetGravity(enabled);
             string leg = _legChain != null ? _legChain.SetGravity(enabled) : "leg=not-built";
@@ -791,7 +796,7 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             // Same contract as Gravity above: leg colliders must not be enabled behind the running frozen stack.
             // Future full-body/GSP contact integration can establish a new explicit contact contract instead of
             // silently mutating the already-certified no-collider bilateral baseline.
-            if (enabled && ((_proxy != null && _proxy.DriveEnabled) || (_legChain != null && _legChain.AnyDriveEnabled)))
+            if (enabled && (_proxy.DriveEnabled || (_legChain != null && _legChain.AnyDriveEnabled)))
                 return "ARL colliders：拒绝开启。活动驱动的通用torso/leg collider必须保持OFF；Foot contact仅由独立接触会话的exact-STANCE owner授权。请先停止当前测试或torso/leg drive。";
             string contactShadow = "footContactShadow=not-built";
             if (!enabled && _legChain != null)
@@ -1021,6 +1026,7 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
             _shutdown = true;
             _cleanupPending = true;
             CleanupReceipt cleanup = RollbackWithReceipt("shutdown:" + reason);
+            FlushDeferredDiagnostics();
             try { _logger?.LogInfo("[ARL] Shutdown | cleanupSucceeded=" + cleanup.Succeeded + " | reason=" + reason); }
             catch { } // Diagnostics cannot invalidate a completed native release.
             return cleanup.Succeeded;
@@ -1120,24 +1126,26 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
                 null, 0, 0, result);
         }
 
-        private static void WriteAllReports()
+        private static bool WriteAllReports(PelvisStopTiming timing=null,string expectedSnapshot=null)
         {
-            if (_proxy != null)
-                WriteTextFile(ProxyReportPath, _proxy.Report.GetFullText() + (_completedPelvisTestSnapshot != null ? "\n\n" + _completedPelvisTestSnapshot : string.Empty));
+            string snapshot = _completedPelvisTestSnapshot;
+            bool primaryWritten = _proxy != null && WriteTextFile(ProxyReportPath, _proxy.Report.GetFullText() +
+                (snapshot != null ? "\n\n" + snapshot : string.Empty),timing);
             if (_legChain != null)
             {
                 if (_legChain.PrimaryReport != null)
-                    WriteTextFile(SingleLegReportPath, _legChain.PrimaryReport.GetFullText());
+                    WriteTextFile(SingleLegReportPath, _legChain.PrimaryReport.GetFullText(), timing);
                 if (_legChain.BilateralEnabled && _legChain.SecondaryReport != null)
-                    WriteTextFile(SecondaryLegReportPath, _legChain.SecondaryReport.GetFullText());
+                    WriteTextFile(SecondaryLegReportPath, _legChain.SecondaryReport.GetFullText(), timing);
                 if (_legChain.BilateralEnabled && _legChain.BilateralReport != null)
                     WriteTextFile(BilateralLegReportPath, _legChain.BilateralReport.GetFullText() +
-                        (_completedAnkleTestSnapshot != null ? "\n\n" + _completedAnkleTestSnapshot : string.Empty));
+                        (_completedAnkleTestSnapshot != null ? "\n\n" + _completedAnkleTestSnapshot : string.Empty), timing);
                 if (_legChain.KneeSafetyReport != null)
-                    WriteTextFile(KneeSafetyContextReportPath, _legChain.KneeSafetyReport.GetFullText());
+                    WriteTextFile(KneeSafetyContextReportPath, _legChain.KneeSafetyReport.GetFullText(), timing);
                 if (_legChain.PrimaryFootReport != null || _legChain.SecondaryFootReport != null)
-                    WriteTextFile(FootFoundationReportPath, _legChain.GetFootAnkleFullReport());
+                    WriteTextFile(FootFoundationReportPath, _legChain.GetFootAnkleFullReport(), timing);
             }
+            return PelvisStopOutput.Archived(primaryWritten,snapshot,expectedSnapshot);
         }
 
         private static string OppositeLegSide(string side)
@@ -1166,16 +1174,22 @@ namespace MakemitAGA.ActiveRagdollLab.Runtime
                 " | error=" + (target.Error ?? "<none>"));
         }
 
-        private static void WriteTextFile(string path, string content)
+        private static bool WriteTextFile(string path, string content, PelvisStopTiming timing=null)
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, content ?? string.Empty);
+                try { Directory.CreateDirectory(Path.GetDirectoryName(path)); }
+                catch { timing?.PathFailed(); throw; }
+                long stamp = timing?.Stamp() ?? 0L;
+                bool returned = false;
+                try { File.WriteAllText(path, content ?? string.Empty); returned = true; }
+                finally { timing?.FileCall(stamp, returned); }
+                return true;
             }
             catch (Exception e)
             {
                 Plugin.TryLogWarning("[ARL] report-write-failed | path=" + path + " | " + e.Message);
+                return false;
             }
         }
     }

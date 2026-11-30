@@ -17,6 +17,8 @@ namespace ARL.Contracts
     {
         internal static void Run()
         {
+            Check.Run("236 native depth latch retains its source across long holds and clears on support loss",LongLatch);
+            Check.Run("236 source witnesses survive a full archive and freeze two different event clocks",OverflowWitnesses);
             Check.Run("180 source-only grade, held Render, dropouts, restart and bounded receipts", Coverage);
             Check.Run("180 matched reference, recursive continuation, partial budget and lifecycle", Height);
             Check.Run("180 source grade frozen at native rejection and causal issue/read through both feet", Trace);
@@ -35,25 +37,25 @@ namespace ARL.Contracts
             {
                 var s=Step(n); var source=Source(s);
                 audit.Observe(source,Quaternion.AngleAxis(yaw,Vector3.up),20f);
-                return audit.AtOpportunity(source,s,.01f);
+                return audit.Capture(source,s,.01f).Grade;
             }
             for(int n=0;n<=12;n++) Check.That(Observe(n,n)==Kind.Unknown,"need 250 ms of usable source");
             Check.That(Observe(13,13)==Kind.Continuous && Observe(14,42)==Kind.Jump,"continuous rotation then genuine source jump");
             Check.That(Observe(14,100)==Kind.Jump && Observe(15,42)==Kind.Jump,"duplicate source never creates a new increment");
             for(int n=16;n<=26;n++) Observe(n,42);
             var held=Step(26);
-            Check.That(audit.AtOpportunity(Source(held),held,.06f)==Kind.Continuous,"a held sample cannot extend an old jump beyond 250 ms");
+            Check.That(audit.Capture(Source(held),held,.06f).Grade==Kind.Continuous,"a held sample cannot extend an old jump beyond 250 ms");
             Check.That(Observe(27,42)==Kind.Continuous,"old jump leaves the grading interval");
             var s=Step(27);
-            Check.That(audit.AtOpportunity(Source(s),s,.101f)==Kind.Unknown,"stale held source");
+            Check.That(audit.Capture(Source(s),s,.101f).Grade==Kind.Unknown,"stale held source");
             Check.That(Observe(29,42)==Kind.Unknown,"missing Render sequence");
             var bad=Step(30); var c=Source(bad); c.Dt=.09f; audit.Observe(c,Quaternion.identity,20f);
-            Check.That(audit.AtOpportunity(c,bad,0f)==Kind.Unknown,"long source interval");
+            Check.That(audit.Capture(c,bad,0f).Grade==Kind.Unknown,"long source interval");
             var log=new StringBuilder(); audit.Append(log);
             Check.That(log.ToString().Contains("/worldAxis=0|1|0") && log.ToString().Contains("kind=Jump/thresholdDeg=20/peakAt-deg-dt=64|") && log.ToString().Contains("S180/epoch-first-last=4|50|50/kind=Unknown"),"canonical source id with peak and explicit start");
             audit.Reset();
             for(int n=0;n<SourceRotationCoverage.Capacity*2+12;n++) Observe(n,(n/2)%2==0 ? 0f : 40f);
-            Check.That(audit.AtOpportunity(Source(Step(522)),Step(522),0f)==Kind.Unknown,"unretained tail cannot qualify");
+            Check.That(audit.Capture(Source(Step(522)),Step(522),0f).Grade==Kind.Unknown,"a query for a different render stays unknown after run archive overflow");
             // Same 720 degrees/second raw turn sampled at two rates. A smooth 24 degree
             // increment at 30 Hz must not become a source-exception candidate.
             foreach (int fps in new[]{30,60})
@@ -64,11 +66,11 @@ namespace ARL.Contracts
                     var frame=Step(n); var sample=Source(frame);
                     sample.Time=n/(float)fps; sample.Dt=1f/fps;
                     audit.Observe(sample,Quaternion.AngleAxis(720f*sample.Time,Vector3.up),20f);
-                    if (n>=20) Check.That(audit.AtOpportunity(sample,frame,0f)==Kind.Continuous,"smooth turn at "+fps+" fps");
+                    if (n>=20) Check.That(audit.Capture(sample,frame,0f).Grade==Kind.Continuous,"smooth turn at "+fps+" fps");
                 }
                 var reversal=Step(45); var last=Source(reversal); last.Time=45f/fps; last.Dt=1f/fps;
                 audit.Observe(last,Quaternion.AngleAxis(720f*44f/fps-28f,Vector3.up),20f);
-                Check.That(audit.AtOpportunity(last,reversal,0f)==Kind.Jump,"signed trend captures an abrupt reversal");
+                Check.That(audit.Capture(last,reversal,0f).Grade==Kind.Jump,"signed trend captures an abrupt reversal");
             }
             foreach (float sign in new[]{1f,-1f})
             {
@@ -93,8 +95,102 @@ namespace ARL.Contracts
                 var slow=Step(n);
                 var sample=Source(slow); sample.Dt=1f/30f; sample.Time=n*sample.Dt;
                 audit.Observe(sample,Quaternion.AngleAxis(n*2.5f,Vector3.up),2f);
-                if (n>=8) Check.That(audit.AtOpportunity(sample,slow,0f)==Kind.Continuous,
+                if (n>=8) Check.That(audit.Capture(sample,slow,0f).Grade==Kind.Continuous,
                     "a low profile angle still needs to exceed the physical reference speed");
+            }
+        }
+
+        private static void OverflowWitnesses()
+        {
+            var timing=LandingObservationTiming.Run; timing.Begin(PelvisDynamicReceiverIsolation.DynamicHipArmB);
+            var audit=timing.SourceRotation;
+            var history=new LandingEventHistory(); history.Reset();
+            SourceRotationCoverage.Witness Read(int n,float yaw,float age=0f,float threshold=20f)
+            {
+                var step=Step(n);var src=Source(step);audit.Observe(src,Quaternion.AngleAxis(yaw,Vector3.up),threshold);
+                return audit.Capture(src,step,age);
+            }
+            for (int n=0;n<600;n++) Read(n,n%4<2?0f:40f);
+            var archive=new StringBuilder();audit.Append(archive);
+            var lines=archive.ToString().Split('\n');
+            Check.That(Array.FindAll(lines,l=>l.StartsWith("S180/")).Length==SourceRotationCoverage.Capacity &&
+                Read(600,0f).ArchiveFull,"saturate the actual run archive before testing local evidence");
+            for (int n=601;n<620;n++) Read(n,0f);
+            Add(619,0,true);
+            var smooth=Read(620,0f);
+            Check.That(smooth.Grade==Kind.Continuous && smooth.Evidence==SourceRotationCoverage.Proof.Covered && smooth.ArchiveFull &&
+                smooth.Last==Step(620).SourceSequence && smooth.First==Step(0).SourceSequence &&
+                smooth.LastTime-smooth.StartTime>=SourceRotationCoverage.HistorySeconds && smooth.MaxDt>=.02f && smooth.MaxDt<=.0501f &&
+                smooth.BelowAngle+smooth.WithinSpeed+smooth.FollowsTrend==smooth.Last-smooth.JumpAt &&
+                smooth.MaxLowAngle<20f && smooth.MaxLowSpeed<=3f && smooth.MaxSmoothResidual<10f,
+                "exact source and an uninterrupted verified span after overflow");
+            void Add(int n,int latch,bool capture,int open=0)
+            {
+                var step=Step(n);var point=new FootLandingOpportunityAudit.Sample { Source=Source(step),Step=step,SourceAge=.008f,
+                    FootSide="RIGHT",SourcePhase="STEADY",Fixed=n,SupportId=7,CurrentDepthLatch=open,DepthLatchFixed=latch };
+                history.Add(point,n*.02,0);
+                if (capture) history.Capture(point,latch>0);
+            }
+            Add(620,0,false,620);
+            var jump=Read(621,35f);Add(621,620,true,620);
+            Check.That(jump.Grade==Kind.Jump && jump.JumpAt==Step(621).SourceSequence && jump.JumpTime==Source(Step(621)).Time &&
+                jump.JumpAngle>=34f && jump.JumpResidual>=34f && jump.JumpDt>.019f && jump.JumpPreviousDt>.019f && jump.BelowAngle==0 && jump.JumpAxis.y>.999f,
+                "local exception has the very source angle, elapsed time, trend residual and world axis");
+            var step=Step(621);
+            var stale=audit.Capture(Source(step),step,.1001f);
+            Check.That(stale.Grade==Kind.Unknown && stale.Evidence==SourceRotationCoverage.Proof.SourceAge &&
+                audit.Capture(Source(step),Step(622),0f).Evidence==SourceRotationCoverage.Proof.ClockMismatch,"age and render identity remain hard boundaries");
+            for (int n=622;n<=632;n++) Read(n,35f);
+            var held=Step(632);
+            Check.That(audit.Capture(Source(held),held,.04f).Grade==Kind.Continuous &&
+                audit.Capture(Source(held),held,0f).Grade==Kind.Jump,"an aged held source never extends the verified jump");
+            var gap=Read(634,35f);
+            Check.That(gap.Grade==Kind.Unknown && gap.Evidence==SourceRotationCoverage.Proof.UnclassifiedIncrement &&
+                gap.First==gap.Last && gap.JumpAt==0,"missing increment erases old evidence");
+            Check.That(Read(635,35f,.099f).Evidence==SourceRotationCoverage.Proof.Warmup,"a held pose cannot create missing history");
+            var late=Step(636); var src=Source(late);src.Dt=.150f;audit.Observe(src,Quaternion.identity,20f);
+            Check.That(audit.Capture(src,late,0f).Grade==Kind.Unknown,"a reported long render gap remains unknown after archive exhaustion");
+            for (int n=637;n<=655;n++) Read(n,0f);
+            Check.That(Read(656,0f,0f,21f).Evidence==SourceRotationCoverage.Proof.Warmup,"reconfigured threshold needs a new covered interval");
+            step=Step(657);step.Epoch++;src=Source(step);audit.Observe(src,Quaternion.identity,21f);
+            Check.That(audit.Capture(src,step,0f).Grade==Kind.Unknown,"no inheritance across an epoch");
+            // Advance both live buffers past the old opportunity before building the STOP text.
+            audit.Reset();
+            for (int n=658;n<858;n++) { Read(n,0f);Add(n,0,false); }
+            history.EndMiss(LandingEventHistory.MissEnd.HoldEnded);
+            var output=new StringBuilder();history.Append(output);
+            var events=Array.FindAll(output.ToString().Split('\n'),l=>l.StartsWith("LANDING_HISTORY_EVENT_"));
+            Check.That(events.Length==2 && events[0].Contains("sourceRotation250ms=Continuous") &&
+                events[0].Contains("rotationEventProof236=Covered|4|50|669|") &&
+                events[1].Contains("sourceRotation250ms=Jump") && events[1].Contains("rotationAtBoundary=Continuous") &&
+                events[1].Contains("rotationEventProof236=Covered|4|50|671|") && events[1].Contains("rotationEventProof236LastJump=671|") &&
+                events[1].Contains("rotationBoundaryProof236=Covered|4|50|670|"),
+                "both witnesses survive landing-ring wrap, raw archive exhaustion and source reset without borrowing later poses");
+            timing.Seal();
+        }
+
+        private static void LongLatch()
+        {
+            foreach (bool changeFloor in new[]{false,true})
+            {
+                var timing=LandingObservationTiming.Run;timing.Begin(PelvisDynamicReceiverIsolation.DynamicHipArmB);
+                var history=new LandingEventHistory();
+                for (int n=0;n<=190;n++)
+                {
+                    var step=Step(n);var src=Source(step);
+                    timing.SourceRotation.Observe(src,Quaternion.AngleAxis(n<20?0f:35f,Vector3.up),20f);
+                    var p=new FootLandingOpportunityAudit.Sample { Step=step, Source=src, Fixed=n+1, SupportId=changeFloor && n==60?8:7,
+                        CurrentDepthLatch=n>=20?21:0, DepthLatchFixed=n==190?21:0, FirstMiss=n==190, SourceAge=.01f };
+                    history.Add(p,n*.02d,0);
+                    if (p.FirstMiss) history.Capture(p,true);
+                }
+                var log=new StringBuilder();history.Append(log);
+                string expected=changeFloor?"rotationAtBoundary=Unknown":"rotationAtBoundary=Jump";
+                Check.That(log.ToString().Contains("rotationBoundaryLocal=21/"+expected) && log.ToString().Contains("sourceRotation250ms=Continuous"),
+                    "the owner's retained latch survives 3.4 seconds of PRE turnover only on its original support");
+                if (!changeFloor) Check.That(log.ToString().Contains("rotationBoundaryShared=120/rotationBoundaryProof236=Covered|4|50|70|"),
+                    "exact shared solve and raw angle survive history expiry");
+                timing.Seal();
             }
         }
 
@@ -187,7 +283,7 @@ namespace ARL.Contracts
                 var step=Step(n); var src=Source(step);
                 timing.SourceRotation.Observe(src,Quaternion.AngleAxis(n<15?0f:30f,Vector3.up),20f);
                 var point=new FootLandingOpportunityAudit.Sample { Step=step,Source=src,Fixed=n+1,SupportId=6,FootSide="LEFT",SourcePhase="TURN",
-                    SourceAge=.01f,DepthLatchFixed=15 };
+                    SourceAge=.01f,DepthLatchFixed=15,CurrentDepthLatch=n+1>=15?15:0 };
                 history.Add(point,n*.02,0);
                 if (n==15) history.Capture(point,true);
             }

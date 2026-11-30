@@ -9,7 +9,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 {
     // Event denominators need only the latest qualifying step and a receipt for the open missed hold.
     // Multiple windows preceding the same landing must contribute one observation to that landing.
-    internal sealed class LandingWindowOutcomes
+    internal sealed partial class LandingWindowOutcomes
     {
         private enum Prior { None, SameStep, Earlier }
         private struct Exposure
@@ -64,7 +64,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             (current == Phase.Swing && (previous == Phase.Approach || previous == Phase.Stance));
 
         internal void Observe(in Sample s, bool passes, bool sameSurface, bool newSwing,
-            bool history = false, Rejection rejects = Rejection.None, in RightKneePivot.Frame pivot = default)
+            bool history = false, Rejection rejects = Rejection.None)
         {
             _time += s.Step.Dt;
             bool ordinary = !s.WasActive && s.NowActive && s.OrdinaryEnabled && !s.RecoveryEnabled;
@@ -73,7 +73,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             if ((!s.MissInProgress && !recovery) || s.FirstMiss) EndMiss(MissEnd.HoldEnded);
             if (newSwing || _time - _lastQualifiedTime > LandingEventHistory.Horizon + 1e-6d) _lastQualified = 0;
 
-            if (history && !s.WasActive) _history.Add(s, _time, rejects, pivot);
+            if (history && !s.WasActive) _history.Add(s, _time, rejects);
             // Evaluate the prior step before admitting the current sample, including on a new swing edge.
             Prior relation = _heldCandidate || _lastQualified != 0 ? Prior.Earlier : passes ? Prior.SameStep : Prior.None;
             if (s.FirstMiss)

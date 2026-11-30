@@ -11,6 +11,7 @@ namespace ARL.Contracts
         internal static void Run()
         {
             Check.Run("Precontact selects formal right A/B only", Selectors);
+            RunCrossingContracts();
             RunEntryAuditContracts();
             RunExpiryContracts();
             RunRisingContracts();

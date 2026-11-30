@@ -5,25 +5,35 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
     internal sealed partial class FootStanceOnlyAuthorizedContactLifecycle
     {
         internal readonly RightFootPrecontact Precontact = new RightFootPrecontact(LogEvent);
+        internal readonly LeftReleaseContact Retention = new LeftReleaseContact(LogEvent);
+        internal LeftReleaseContact.Frame RetentionFrame;
+        internal bool UnloadedCollider => Precontact.Physical || Retention.Physical;
         internal bool AwaitingFormalCallback { get; private set; }
         internal void ObserveFormalCallback() => AwaitingFormalCallback = false;
         internal void ContactDisabled(Model.FootAnkleFoundationReport report)
         {
+            if (Retention.Physical || Retention.Pending) Retention.EndWindow(LeftReleaseContact.End.Stop, RetentionFrame);
+            Retention.EndFormal(RetentionFrame);
+            Retention.ClearLive();
+            RetentionFrame = default;
             Precontact.Close(RightFootPrecontact.End.Stop, 0);
             Precontact.BreakContinuity();
             Precontact.EndFormal();
             AwaitingFormalCallback = false;
+            PrecontactProof=default;
             PrecontactEventOrigin = 0;
-            if (report != null) report.PrecontactColliderActive = false;
+            if (report != null) { report.PrecontactColliderActive = false; report.LeftReleaseColliderActive = false; }
         }
 
         private RightFootPrecontact.End _deferredClose;
         internal int PrecontactEventOrigin { get; private set; }
+        internal RightFootPrecontact.EntryProof PrecontactProof { get; private set; }
 
         private bool UpdatePrecontact(int local, string gait, Collider ground, FootQualifiedContactShadow shadow,
             BoxCollider foot, FootSupportSurfaceIsolation surface, Model.FootAnkleFoundationReport report,
             in EntryContext context, ref bool pending)
         {
+            PrecontactProof=default;
             PrecontactEventOrigin = 0;
             _deferredClose = RightFootPrecontact.End.None;
             if (Precontact.Selected == RightFootPrecontact.Mode.Off) return true;
@@ -34,15 +44,21 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 return true;
             }
             var g = _entryGeometry;
+            bool stamped=RetentionFrame.Step.Matches(report.RuntimeContext) && RetentionFrame.Source.Matches(report.RuntimeSourceContext) && RetentionFrame.Local==local;
             var s = new RightFootPrecontact.Sample
             {
                 Step = report.RuntimeContext, Source = report.RuntimeSourceContext, Local = local, Support = g.SupportId,
+                Root=stamped ? RetentionFrame.Root : 0, Body=stamped ? RetentionFrame.Body : 0,
+                Continuity=stamped ? RetentionFrame.Continuity : 0,
                 ExactFloor = g.Valid && g.MotionValid && g.LowestMotionValid && g.FullFootprint && !g.DiagnosticSelectedBox &&
                     context.FixedSequence == local && context.FootAnchorYValid && surface != null && surface.MainRoomBox &&
                     ground != null && ground == surface.SelectedCollider && g.SupportId == surface.SelectedId &&
                     report.GroundProbeHitCount == 5 && report.GroundFootprintSameSurface && !report.GroundColliderHasAttachedRigidbody &&
                     report.GroundColliderInstanceId == g.SupportId && report.GroundFootprintMinNormalDotReferenceUp >= .90f &&
                     report.GroundFootprintMinNormalDotReferenceUp <= 1.0001f,
+                QualifiedIdentity = stamped && RetentionFrame.FreshSequence && report.ContactIdentityCurrentQualified &&
+                    report.ContactIdentityCurrentColliderInstanceId == g.SupportId,
+                Steady = context.SourcePhase == "STEADY",
                 Lift = gait == FootGameNativeLocomotionPhaseObserver.StateToSwing,
                 Swing = gait == FootGameNativeLocomotionPhaseObserver.StateSwing,
                 PhaseKnown = context.CurrentGait && (gait == FootGameNativeLocomotionPhaseObserver.StateToStance || gait == FootGameNativeLocomotionPhaseObserver.StateStance ||
@@ -96,7 +112,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             {
                 if (Precontact.Tracking && !ClosePrecontact(RightFootPrecontact.End.Miss, local, shadow, report)) return false;
             }
-            else if (_deferredClose != RightFootPrecontact.End.None && !Precontact.TryKeepAtBoundary(_deferredClose))
+            else if (_deferredClose != RightFootPrecontact.End.None && (Precontact.CrossingPhysical || !Precontact.TryKeepAtBoundary(_deferredClose)))
             {
                 if (!ClosePrecontact(_deferredClose, local, shadow, report)) return false;
             }
@@ -111,6 +127,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 if (Precontact.Physical && !pending && !ValidatePrecontactFriction(friction, ground, foot, report)) return false;
                 Precontact.CountSolve();
             }
+            if (OrdinaryEnabledThisStep) PrecontactProof=Precontact.ProofAtEntry(RetentionFrame);
             PrecontactEventOrigin = Precontact.LinkedOrigin;
             if (FirstMissThisStep || OrdinaryEnabledThisStep || RecoveryEnabledThisStep) Precontact.AfterFormalEvent();
             return true;
@@ -121,7 +138,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         {
             string error = null;
             if (friction != null && friction.CheckPrecontactPair(foot, ground, report, out error)) return true;
-            Invalidate("RIGHT_PRECONTACT_FRICTION:" + Clean(error), report);
+            Invalidate((Retention.Physical ? "LEFT_RELEASE_FRICTION:" : "RIGHT_PRECONTACT_FRICTION:") + Clean(error), report);
             return false;
         }
     }

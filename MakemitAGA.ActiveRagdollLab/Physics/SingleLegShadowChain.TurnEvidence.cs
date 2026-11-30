@@ -7,6 +7,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
     internal sealed partial class SingleLegShadowChain
     {
         private LegTurnStepEvidence _legTurnCurrent;
+        private int _builtLowerId;
         private HipCommandWrench _hipWrenchCurrent;
         internal HipCommandWrench DynamicHipCommand => _hipWrenchCurrent;
 
@@ -74,8 +75,13 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _legTurnCurrent.Source = _runtimeSource;
             if (LandingObservationTiming.Run.Transitions != null && _physicalParent.Matches(_runtimeStep))
             {
-                float height = _physicalParent.SettledPoint(_rawHipConnectedAnchorLocal).y -
-                    _physicalParent.TargetPoint(_rawHipConnectedAnchorLocal).y;
+                float settled = _physicalParent.SettledPoint(_rawHipConnectedAnchorLocal).y;
+                float reference = _physicalParent.TargetPoint(_rawHipConnectedAnchorLocal).y;
+                float height = settled-reference;
+                _legTurnCurrent.ChainSockets = new Vector3(_sampledUpperPosition.y, reference, settled);
+                _legTurnCurrent.ChainRawKneeY = _sampledLowerPosition.y;
+                _legTurnCurrent.ChainParentId = _physicalParent.BodyId;
+                _legTurnCurrent.ChainLowerId = _builtLowerId;
                 _legTurnCurrent.TransitionHipValid = float.IsFinite(height);
                 _legTurnCurrent.TransitionHipHeight = height;
             }
@@ -298,6 +304,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _legTurnCurrent.KneeFeedbackSigned = feedbackSigned;
             _legTurnCurrent.KneeFeedforwardAllocatedSigned = allocatedFeedforwardSigned;
             _legTurnCurrent.KneeFlexionFinalSigned = finalFlexionSigned;
+            _legTurnCurrent.ChainKneeGoal = _controlTargetKneeRelative;
             _legTurnCurrent.KneeCommitted = true;
             CaptureLandingReferenceInput();
         }

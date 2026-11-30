@@ -10,7 +10,7 @@ namespace ARL.Contracts
     internal static partial class RightFootPrecontactContracts
     {
         private static readonly Window.Mode First25 = Window.ForArm(PelvisDynamicReceiverIsolation.DynamicHipArmA);
-        private static readonly Window.Mode First35 = Window.ForArm(PelvisDynamicReceiverIsolation.DynamicHipArmB);
+        private const Window.Mode First35 = Window.Mode.PreviousStepExpiryReviewFirst35mm; // Archived v182 B selector.
 
         private static void RunPhysicalEntryContracts()
         {

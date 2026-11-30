@@ -68,23 +68,6 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             }
             catch { allocation.NoteMissing(); }
         }
-        internal void ObserveRightThighTracking(PhysicsStepContext step, SingleLegShadowChain left)
-        {
-            _footFoundation?.CompleteRightThigh(step, _legTurnCurrent, _upperBody,
-                _kneeParentAngularTransport.Enabled, left?._hipAnchorPair, _hipAnchorPair);
-            _footFoundation?.CompleteRightFootForecast(step, _legTurnCurrent, _upperBody,
-                _kneeParentAngularTransport.Enabled, _hipAnchorPair);
-        }
-
-        internal void ObserveParentHeight(PhysicsStepContext step, SingleLegShadowChain peer)
-        {
-            if (_footFoundation==null || !_footFoundation.HasParentHeightTrial(step,out var trial)) return;
-            // Anatomical left is selected by the coordinator even when primary is right.
-            // Both foot lifecycles and the common receiver have completed N; physics has not advanced.
-            _footFoundation.CompleteParentHeight(trial,_torso.LandingHeightInput,
-                _physicalParent,_rawHipConnectedAnchorLocal,peer._footFoundation,
-                peer._physicalParent,peer._rawHipConnectedAnchorLocal,_hipAnchorPair,peer._hipAnchorPair);
-        }
         internal void CompleteHipPointResponse(PhysicsStepContext step, HipAnchorPairReport peer)
         {
             if (!_traceEnabled) return;
@@ -943,8 +926,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                         _kneeResponseRelativeCommandWorld,
                         _stanceLowerNativeGravity.Enabled && _stanceFootLowerReciprocal.Enabled &&
                         _stanceLowerSelfWeightTransfer.Enabled, _legTurnCurrent,
-                        new SwingKneeCandidate.Controller(_kneeReference, _kneeFlexionAxisLowerLocal, _kneeGroundExtensionSelected,
-                            _softKneeAuthority.CurrentMaxAngularAcceleration, _kneeFlexionAllocation.Enabled));
+                        new SwingKneeCandidate.Controller(_kneeReference, _kneeFlexionAxisLowerLocal, _kneeGroundExtensionSelected),
+                        _torso.MotionPhaseForLanding == "IDLE");
                     if (!footFinite)
                     {
                         if (!_footFoundation.ContactShadowFinite)
@@ -985,6 +968,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     // B adds an independent equal/opposite support-normal force pair representing only Lower native
                     // self-weight transfer through an idealized axial ankle/support constraint. It does not reuse or
                     // raise the Foot tracking tether authority.
+                    var weightCommand = _dynamicParentActive && PelvisRunScopes.HasHipCoupling(_dynamicScope)
+                        ? _footFoundation.SelectLeftStaticWeight(_runtimeStep, _fixedUpdateSequence, _upperBody, _legTurnCurrent)
+                        : default;
                     if (!_stanceLowerSelfWeightTransfer.Step(
                         _traceEnabled,
                         _fixedUpdateSequence,
@@ -994,7 +980,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                         _footFoundation.DynamicBody,
                         _footFoundation.CurrentAuthorizedSupportNormalWorld,
                         PhysicsDt,
-                        _report))
+                        _report, weightCommand))
                     {
                         AbortDrive("LOWER_SELF_WEIGHT_SUPPORT_TRANSFER_INVALID:" + (_report.StanceLowerSelfWeightTransferInvalidReason ?? "UNKNOWN"));
                         return;

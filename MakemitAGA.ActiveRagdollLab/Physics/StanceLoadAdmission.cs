@@ -28,6 +28,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal bool Finite => _finite;
         internal string Issue => _issue;
         internal bool Eligible => _eligible;
+        internal string CurrentReason => _reason;
+        internal int CurrentReady => _ready;
         internal bool NeedsGeometry(int support) => _selected && (!_admitted || support != _support);
         internal bool Matches(PhysicsStepContext step, int local) => _finite && _local == local && _step.Matches(step);
 

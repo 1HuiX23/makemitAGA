@@ -75,8 +75,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             bool footKneeProgress = footTrajectory; // Both current arms retain v135 B.
             bool loadAdmission = continuousEntry; // V041200: both arms retain v119 B admission.
             var precontact = footTrajectory ? RightFootPrecontact.ForArm(_torso.PelvisReceiverControl.Arm) : RightFootPrecontact.Mode.Off;
-            _primary.SelectContactEntryContinuous(continuousEntry, recoveryEntry, continuousEntry, partialGround, loadAdmission, footTrajectory, footKneeProgress, precontact);
-            _secondary.SelectContactEntryContinuous(continuousEntry, recoveryEntry, continuousEntry, partialGround, loadAdmission, footTrajectory, footKneeProgress, precontact);
+            string releaseArm = footTrajectory ? _torso.PelvisReceiverControl.Arm : null;
+            _primary.SelectContactEntryContinuous(continuousEntry, recoveryEntry, continuousEntry, partialGround, loadAdmission, footTrajectory, footKneeProgress, precontact, LeftReleaseContact.SelectRole(releaseArm, PrimarySide), releaseArm);
+            _secondary.SelectContactEntryContinuous(continuousEntry, recoveryEntry, continuousEntry, partialGround, loadAdmission, footTrajectory, footKneeProgress, precontact, LeftReleaseContact.SelectRole(releaseArm, SecondarySide), releaseArm);
             SetStanceOnlyContactQualification(true);
             // Select the existing gravity owner while native gravity is still OFF; only its post-controller
             // scheduler may enable Foot gravity for a subsequent exact-authorized stance solve.

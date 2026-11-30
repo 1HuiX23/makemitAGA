@@ -50,6 +50,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private float _currentVelocityError;
         private Vector3 _currentPositionErrorWorld;
         private Vector3 _currentVelocityErrorWorld;
+        private int _issuedLocal;
+        private float _issuedDampingY, _issuedBaselineY;
         private Vector3 _currentCorrectionAccelerationWorld;
         private Vector3 _currentTransportAccelerationWorld;
         private Vector3 _currentRawAccelerationWorld;
@@ -74,7 +76,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private float _traceRawAccelerationSum;
         private float _traceRawAccelerationMax;
         private float _traceAppliedAccelerationSum;
-        private float _traceAppliedAccelerationMax;
+        private float _traceAppliedAccelerationMax, _tracePeakBeforeTether;
         private Vector3 _tracePhysicalAxisAbsMax;
         private Vector3 _traceHardRatioMax;
         private float _traceTotalAngleMax;
@@ -82,9 +84,27 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal string Arm => _armB ? ArmB : ArmA;
         internal bool CharacterJointArm => !_armB;
         internal RightAnkleLandingSequence.Tether CurrentSequenceTether => _armB && _currentDynamic && !_stancePlanarDamping.CurrentActive
-            ? new RightAnkleLandingSequence.Tether { Raw=_currentRawAccelerationWorld,
+            ? new RightAnkleLandingSequence.Tether { Raw=_currentRawAccelerationWorld, IssuedLocal=_issuedLocal,
+                VerticalTerms=new Vector3(_currentPositionErrorWorld.y*TetherPositionSpring,_issuedDampingY,_currentTransportAccelerationWorld.y),
+                BaselineAppliedY=_issuedBaselineY,
                 SelectedCap=_predictiveTailCapture.CurrentFinalSelectedMaxAcceleration, BaseCap=TetherMaxAcceleration,
                 Kp=TetherPositionSpring, Kd=TetherVelocityDamper, HardGap=AnchorValidityMeters } : default;
+        // Net COM command as actually written, including any same-step amendment.
+        // The older tether replay additionally needs its unsaturated PD terms.
+        internal bool TryReadIssuedAcceleration(int local,out Vector3 acceleration)
+        {
+            acceleration=_currentAppliedAccelerationWorld;
+            return _finite && _armB && _currentDynamic && local>0 && _issuedLocal==local && FiniteVector(acceleration);
+        }
+
+        internal RightReleaseVerticalTrace.Tether ReadVerticalTether(int local)
+        {
+            if (!TryReadIssuedAcceleration(local,out var net)) return default;
+            return new RightReleaseVerticalTrace.Tether { Known=true, Spring=_currentPositionErrorWorld.y*TetherPositionSpring,
+                Damper=_issuedDampingY, Transport=_currentTransportAccelerationWorld.y, Raw=_currentRawAccelerationWorld.y,
+                Base=_issuedBaselineY, Net=net.y };
+        }
+
         internal bool IsProductionSelectorArm => _armB;
         internal string CaptureAuthorityArm => _captureAuthority.Arm;
         internal bool CaptureAuthorityProduction => _captureAuthority.IsProductionPolicy;
@@ -138,6 +158,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _currentVelocityErrorWorld = Vector3.zero;
             _currentCorrectionAccelerationWorld = Vector3.zero;
             _currentTransportAccelerationWorld = Vector3.zero;
+            _issuedLocal = 0;
             _currentRawAccelerationWorld = Vector3.zero;
             _currentAppliedAccelerationWorld = Vector3.zero;
             _currentClamped = false;
@@ -259,6 +280,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
                 // Deliberately child-only and COM-only for this causal topology isolation.
                 footBody.AddForce(applied, ForceMode.Acceleration);
+                _issuedLocal = fixedSequence;
+                _issuedDampingY = effectiveVelocityError.y*TetherVelocityDamper;
+                _issuedBaselineY = applied.y;
                 _stancePlanarDamping.RecordWritten(traceEnabled, fixedSequence, report);
                 couplingObserver.RecordWrittenCommand(traceEnabled, fixedSequence, raw, applied,
                     selectedMaxAcceleration, clamped, report);
@@ -289,6 +313,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 _traceRawAccelerationSum += rawA;
                 _traceRawAccelerationMax = Mathf.Max(_traceRawAccelerationMax, rawA);
                 _traceAppliedAccelerationSum += appA;
+                _tracePeakBeforeTether = _traceAppliedAccelerationMax;
                 _traceAppliedAccelerationMax = Mathf.Max(_traceAppliedAccelerationMax, appA);
                 _tracePhysicalAxisAbsMax = ComponentMax(_tracePhysicalAxisAbsMax, ComponentAbs(physicalBindDeltaDegrees));
                 _traceHardRatioMax = ComponentMax(_traceHardRatioMax, hardRatio);
@@ -297,6 +322,17 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
             CopyToReport(report);
             return true;
+        }
+
+        internal void PublishHandoff(Vector3 net, bool trace, FootAnkleFoundationReport report)
+        {
+            if (trace)
+            {
+                _traceAppliedAccelerationSum+=net.magnitude-_currentAppliedAccelerationWorld.magnitude;
+                _traceAppliedAccelerationMax=Mathf.Max(_tracePeakBeforeTether,net.magnitude);
+            }
+            _currentAppliedAccelerationWorld=net;
+            CopyToReport(report);
         }
 
         internal void ResetTrace(FootAnkleFoundationReport report)
@@ -338,6 +374,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _currentVelocityErrorWorld = Vector3.zero;
             _currentCorrectionAccelerationWorld = Vector3.zero;
             _currentTransportAccelerationWorld = Vector3.zero;
+            _issuedLocal = 0;
             _currentRawAccelerationWorld = Vector3.zero;
             _currentAppliedAccelerationWorld = Vector3.zero;
             _currentClamped = false;

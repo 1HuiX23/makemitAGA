@@ -55,15 +55,29 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             PelvisParentFrame.F(p.Gap) && p.Gap >= 0f && RightKneePivot.Near(p.Gap, (p.Box.LowerAnkle-p.Box.FootAnkle).magnitude) &&
             RightKneePivot.Near(Angular.Clearance(p.Box, p.Box.FootAnkle, p.Goal), p.PresentGoal);
 
-        internal static Result Predict(in Pose p, in Motion m)
+        internal static Result Predict(in Pose p, in Motion m) => Predict(p,m,out _);
+
+        internal static Result Predict(in Pose p, in Motion m, out FootBoxGeometry.PlanarFootprint footprint)
         {
-            if (!Valid(p)) return new Result { State = Status.Geometry };
-            if (!PelvisParentFrame.F(m.LinearDrag) || m.LinearDrag < 0f || !HipPointPairMobility.V(m.AppliedLinearA) ||
-                !RightThighTracking.Same(p.W, m.Angular.W) ||
-                !Angular.TryIssuedVelocity(m.Angular, p.Box.Dt, out _, out var w))
-                return new Result { State = Status.InvalidMotion };
+            footprint=default;
+            if (!Valid(p)) return new Result { State=Status.Geometry };
+            if (!ProjectIssued(p,m,out var r)) return r;
+            return ClassifyTarget(p,r,out footprint);
+        }
+
+        // The issued COM, velocity and orientation are defined by the current physical
+        // receipts. A missing target or native warning cannot hide the next free solve.
+        internal static bool ProjectIssued(in Pose p,in Motion m,out Result r)
+        {
+            r=default;
+            if (!Angular.ValidGeometry(p.Box) || !HipPointPairMobility.V(p.Com) || !HipPointPairMobility.V(p.Velocity) ||
+                !HipPointPairMobility.V(p.W))
+            { r.State=Status.Geometry; return false; }
+            if (!PelvisParentFrame.F(m.LinearDrag) || m.LinearDrag<0f || !HipPointPairMobility.V(m.AppliedLinearA) ||
+                !RightThighTracking.Same(p.W,m.Angular.W) || !Angular.TryIssuedVelocity(m.Angular,p.Box.Dt,out _,out var w))
+            { r.State=Status.InvalidMotion; return false; }
             float dt = p.Box.Dt;
-            var r = new Result {
+            r = new Result {
                 Com = p.Com + (p.Velocity + m.AppliedLinearA * dt) * (Mathf.Max(0f, 1f-m.LinearDrag*dt)*dt),
                 W = Vector3.ClampMagnitude(w, m.Angular.MaxW)
             };
@@ -72,13 +86,23 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             r.Foot = r.Com + r.R * offset;
             r.Box = Angular.Clearance(p.Box, r.Foot, r.R);
             r.TrialBox = r.Box;
+            if (!HipPointPairMobility.V(r.Com) || !HipPointPairMobility.V(r.Foot) || !float.IsFinite(r.Box))
+            { r.State=Status.InvalidMotion; return false; }
+            return true;
+        }
+
+        internal static Result ClassifyTarget(in Pose p,Result r,out FootBoxGeometry.PlanarFootprint footprint)
+        {
+            footprint=default;
+            var offset=Quaternion.Inverse(p.Box.FootR)*(p.Box.FootAnkle-p.Com);
             r.GoalAtFoot = Angular.Clearance(p.Box, r.Foot, p.Goal);
             r.GoalAtCom = Angular.Clearance(p.Box, r.Com + p.Goal*offset, p.Goal);
             if (!HipPointPairMobility.V(r.Com) || !HipPointPairMobility.V(r.Foot) ||
                 !PelvisParentFrame.F(r.Box) || !PelvisParentFrame.F(r.GoalAtFoot) || !PelvisParentFrame.F(r.GoalAtCom))
                 return new Result { State = Status.InvalidMotion };
 
-            if (!Inside(p.Box, r.Foot, r.R)) r.State = Status.OutsideFootprint;
+            footprint=FootBoxGeometry.Footprint(r.Foot,r.R,p.Box.Center,p.Box.Half,p.Box.FloorCenter,p.Box.FloorHalf);
+            if (!footprint.ContainsShift(Vector3.zero)) r.State = Status.OutsideFootprint;
             else if (Angular.Band(r.Box) == Band.InBand ||
                 (Angular.Band(p.Box.Box) == Band.InBand && Angular.Band(p.PresentGoal) != Band.InBand))
                 r.State = Status.ProtectInBand;
@@ -95,6 +119,10 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             HipPointPairMobility.InverseTensor(foot.Inertia, foot.WorldPrincipal, axis) +
             HipPointPairMobility.InverseTensor(pair.LowerInertia, pair.LowerPrincipal, axis);
 
+        internal static bool TryPairMobility(in Angular.BodyMotion foot, in Pair pair, out HipPointPairMobility mobility) =>
+            HipPointPairMobility.TryColumns(PairColumn(foot, pair, Vector3.right), PairColumn(foot, pair, Vector3.up),
+                PairColumn(foot, pair, Vector3.forward), out mobility);
+
         // Only solve once the issued forecast establishes a geometric opportunity.
         // Gyro terms cancel in this same-state DIFFERENCE from the actual post-clamp
         // ankle torque. Both the command and the lower's opposite reaction retain
@@ -106,8 +134,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 !HipPointPairMobility.V(pair.RealizedRelativeA) || !PelvisParentFrame.F(pair.LowerLever) || pair.LowerLever < 0f)
                 return;
             var a = m.Angular;
-            if (!HipPointPairMobility.TryColumns(PairColumn(a,pair,Vector3.right), PairColumn(a,pair,Vector3.up),
-                PairColumn(a,pair,Vector3.forward), out var mobility)) return;
+            if (!TryPairMobility(a, pair, out var mobility)) return;
             var error = FootRelativeReference.Log(p.Goal * Quaternion.Inverse(r.R));
             float angle = error.magnitude, dt = p.Box.Dt;
             if (angle <= 1e-7f) { r.State = Status.NoGain; return; }

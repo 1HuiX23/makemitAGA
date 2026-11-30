@@ -84,6 +84,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             if (!enabled)
             {
                 ContactDisabled(report);
+                Retention.DisableSelection();
                 Precontact.Select(RightFootPrecontact.Mode.Off);
                 _continuousEntry = _entryRecovery = false;
             }
@@ -102,6 +103,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         internal void ResetTrace(FootAnkleFoundationReport report)
         {
             Precontact.ResetTrace();
+            Retention.ResetTrace();
+            PrecontactProof=default;
             PrecontactEventOrigin = 0;
             ResetEntryTrace();
             _fixedSamples = 0;
@@ -148,17 +151,33 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             bool pending = false;
             bool ok = StepCore(traceEnabled, fixedSequence, fixedDeltaTime, gaitState, strongStanceSample, identityCurrentQualified,
                 identityColliderId, identityColliderPath, currentGroundCollider, shadow, footCollider, sourceRoot, report,
-                supportSurface, entryContext, ref pending);
+                supportSurface, entryContext, friction, ref pending);
             if (ok && _enabled && _continuousEntry && Precontact.Selected != RightFootPrecontact.Mode.Off)
                 ok = FinishPrecontact(pending, fixedSequence, currentGroundCollider, shadow, footCollider, sourceRoot, report, friction);
-            if (Precontact.Physical) AwaitingFormalCallback = true;
+            if (ok && Retention.Physical && !Retention.Pending &&
+                (OrdinaryEnabledThisStep || RecoveryEnabledThisStep))
+            {
+                Retention.EndWindow(LeftReleaseContact.End.Handoff, RetentionFrame);
+                AwaitingFormalCallback = true;
+            }
+            if (Retention.FollowingFormal && (shadow == null || !shadow.Active || UnloadedCollider))
+                Retention.EndFormal(RetentionFrame);
+            if (UnloadedCollider) AwaitingFormalCallback = true;
             else if (shadow == null || !shadow.Active) AwaitingFormalCallback = false;
+            if (ok && Retention.Physical && !Retention.Pending && (FirstMissThisStep || _entryWindowMissed))
+                ok = CloseRetention(LeftReleaseContact.End.Miss, shadow, report);
+            if (!ok && Retention.Physical) CloseRetention(LeftReleaseContact.End.Fault, shadow, report);
             if (!ok && Precontact.Tracking)
                 ClosePrecontact(RightFootPrecontact.End.Fault, fixedSequence, shadow, report);
+            Precontact.CrossingDecision(fixedSequence, ok, OrdinaryEnabledThisStep, RecoveryEnabledThisStep, FirstMissThisStep);
             Precontact.CompleteEntryAudit(ok, OrdinaryEnabledThisStep, RecoveryEnabledThisStep, FirstMissThisStep,
                 FirstMissDepthFixed, _entryWindowMissed, PrecontactEventOrigin,
-                shadow != null && shadow.Active && !Precontact.Physical);
-            if (report != null) report.PrecontactColliderActive = Precontact.Physical;
+                shadow != null && shadow.Active && !UnloadedCollider);
+            if (report != null)
+            {
+                report.PrecontactColliderActive = Precontact.Physical;
+                report.LeftReleaseColliderActive = Retention.Physical;
+            }
             return ok;
         }
 
@@ -177,7 +196,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             Transform sourceRoot,
             FootAnkleFoundationReport report,
             FootSupportSurfaceIsolation supportSurface,
-            EntryContext entryContext, ref bool pending)
+            EntryContext entryContext, FootStanceContactFrictionIsolation friction, ref bool pending)
         {
             EntrySample = new OrdinaryFootEntry.Sample { Local = fixedSequence };
             DiagnosticEntryGeometry = default;
@@ -200,7 +219,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 return false;
             }
             float dt = fixedDeltaTime;
-            if (_continuousEntry && (!shadow.Active || Precontact.Physical))
+            bool entryInactive = !shadow.Active || UnloadedCollider;
+            bool measureRelease = Retention.Left && shadow.Active && gaitState == FootGameNativeLocomotionPhaseObserver.StateToSwing;
+            if (_continuousEntry && (entryInactive || measureRelease))
             {
                 // Observe the approach before the strong-STANCE filter, using the already-selected Box only.
                 // Invalid pre-candidate evidence is diagnostic; actual admission still fails closed below.
@@ -225,7 +246,23 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                         DiagnosticEntryGeometry = diagnostic;
                     }
                 }
-                if (captureHistory) RecordEntryHistory(fixedSequence, dt, gaitState, strongStanceSample, identityCurrentQualified, _entryGeometry);
+                if (captureHistory && entryInactive) RecordEntryHistory(fixedSequence, dt, gaitState, strongStanceSample, identityCurrentQualified, _entryGeometry);
+            }
+            if (Retention.Left && (measureRelease || Retention.Physical))
+            {
+                var g = _entryGeometry;
+                RetentionFrame.Footprint = g.Valid && g.MotionValid && g.LowestMotionValid && g.FullFootprint &&
+                    !g.DiagnosticSelectedBox && g.SupportId == RetentionFrame.Floor && _entryGeometryFixed == fixedSequence;
+                RetentionFrame.Min = g.MinClearance;
+                RetentionFrame.CornerV = g.LowestCornerNormalVelocity;
+                if (Retention.Physical)
+                {
+                    var reason = Retention.Advance(RetentionFrame);
+                    if (reason != LeftReleaseContact.End.None && !CloseRetention(reason, shadow, report)) return false;
+                    if (reason == LeftReleaseContact.End.Fault)
+                    { Invalidate("LEFT_RELEASE_UNVERIFIED_PREVIOUS_SOLVE", report); return false; }
+                    if (Retention.Physical && !ValidatePrecontactFriction(friction, currentGroundCollider, footCollider, report)) return false;
+                }
             }
             if (_continuousEntry && !UpdatePrecontact(fixedSequence, gaitState, currentGroundCollider, shadow,
                 footCollider, supportSurface, report, entryContext, ref pending)) return false;
@@ -235,14 +272,16 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             bool anyTransition = string.Equals(gaitState, FootGameNativeLocomotionPhaseObserver.StateToSwing, StringComparison.Ordinal) ||
                                  string.Equals(gaitState, FootGameNativeLocomotionPhaseObserver.StateToStance, StringComparison.Ordinal);
 
-            if (shadow.Active && !Precontact.Physical)
+            if (shadow.Active && !UnloadedCollider)
             {
                 // Contact authority is stricter than the hysteretic phase label: the current source/sole sample
                 // must still satisfy the frozen strong-STANCE predicate. The first sample that leaves that
                 // predicate releases contact even if the classifier remains STANCE_CANDIDATE inside hysteresis.
                 if (!confirmedStance || !strongStanceSample)
                 {
-                    if (!ReleasePreparedContact(shadow, report, out string releaseError))
+                    bool retained = transitionToSwing && Retention.Propose(RetentionFrame);
+                    if (retained && !ValidatePrecontactFriction(friction, currentGroundCollider, footCollider, report)) return false;
+                    if (!retained && !ReleasePreparedContact(shadow, report, out string releaseError))
                     {
                         _disableFailures++;
                         Invalidate("STANCE_CONTACT_RELEASE_FAILED:" + Clean(releaseError), report);
@@ -438,7 +477,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             // Handoff reuses the live pair. Enabling again would clear its current callback receipt.
             if (shadow.Active)
             {
-                if (Precontact.Physical && shadow.AuthorizedCollider == currentGroundCollider && shadow.RuntimeContractValid(footCollider)) return true;
+                if (UnloadedCollider && shadow.AuthorizedCollider == currentGroundCollider && shadow.RuntimeContractValid(footCollider)) return true;
                 Invalidate("STANCE_CONTACT_LIVE_PAIR_MISMATCH", report);
                 return false;
             }
@@ -466,6 +505,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     return false;
             }
             ContactDisabled(report);
+            Retention.DisableSelection();
             _enabled = false;
             _continuousEntry = _entryRecovery = false;
             ResetEntryRecoveryHold();
@@ -480,6 +520,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             if (shadow != null)
                 shadow.SetArmA(footCollider, report);
             ContactDisabled(report);
+            Retention.DisableSelection();
             _enabled = false;
             _continuousEntry = _entryRecovery = false;
             _state = StateDisabled;
@@ -488,6 +529,32 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             // Preserve the last authorized support identity in the trace summary after stop. A subsequent
             // SetEnabled() starts a fresh run and clears it.
             CopyToReport(report);
+        }
+
+        private bool CloseRetention(LeftReleaseContact.End reason, FootQualifiedContactShadow shadow, FootAnkleFoundationReport report)
+        {
+            if (Retention.Physical && !ReleasePreparedContact(shadow, report, out string error))
+            {
+                Invalidate("LEFT_RELEASE_CONTACT_DISABLE_FAILED:" + Clean(error), report);
+                return false;
+            }
+            Retention.EndWindow(reason, RetentionFrame);
+            return true;
+        }
+
+        internal bool ResolveRetention(bool paired, FootQualifiedContactShadow shadow, FootAnkleFoundationReport report)
+        {
+            if (!Retention.NeedsPeer) return true;
+            if (!paired && Retention.Physical && !ReleasePreparedContact(shadow, report, out string error))
+            {
+                Invalidate("LEFT_RELEASE_PEER_REJECT_DISABLE_FAILED:" + Clean(error), report);
+                return false;
+            }
+            bool ok = Retention.Resolve(paired);
+            if (!ok) Invalidate("LEFT_RELEASE_SOLVE_RECEIPT_MISSING", report);
+            if (!Retention.Physical && !shadow.Active) AwaitingFormalCallback = false;
+            CopyToReport(report);
+            return ok;
         }
 
         private bool ReleasePreparedContact(FootQualifiedContactShadow shadow, FootAnkleFoundationReport report, out string error)
@@ -567,6 +634,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         {
             if (report == null) return;
             report.PrecontactColliderActive = Precontact.Physical;
+            report.LeftReleaseColliderActive = Retention.Physical;
             CopyEntryToReport(report);
             bool traceQualified = _finite && report.ContactEntryEvidenceReady &&
                                   _contactActivations >= MinContactActivations &&

@@ -13,9 +13,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
     internal sealed class FootGroundContactIdentityQualificationObserver
     {
         internal const string Mode = "FOOT_GROUND_CONTACT_IDENTITY_QUALIFICATION_READ_ONLY_V0400";
-        internal const float MinNormalDot = 0.90f;
-        internal const float MaxAbsClearanceMeters = 0.025f;
-        internal const float MaxSpreadMeters = 0.025f;
+        internal const float MinNormalDot = FootGroundIdentityReading.MinDot;
+        internal const float MaxAbsClearanceMeters = FootGroundIdentityReading.MaxCenter;
+        internal const float MaxSpreadMeters = FootGroundIdentityReading.MaxSpread;
         internal const float QuietSpeedMax = 0.15f;
         internal const float MinStableSeconds = 0.50f;
         internal const int MinQuietEligibleSamples = 100;
@@ -25,6 +25,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private string _invalidReason;
         private bool _traceInvalidLatched;
         private string _traceInvalidReason;
+        internal FootGroundIdentityReading CurrentReading { get; private set; }
         private bool _currentQualified;
         private bool _currentStaticCollider;
         private int _currentColliderId;
@@ -64,13 +65,10 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             _currentStaticCollider = report.GroundColliderInstanceId != 0 && !report.GroundColliderHasAttachedRigidbody;
             _currentColliderId = report.GroundColliderInstanceId;
             _currentColliderPath = report.GroundColliderPath;
-            _currentQualified = report.GroundProbeHitCount == 5 &&
-                                report.GroundFootprintSameSurface &&
-                                _currentStaticCollider &&
-                                report.GroundFootprintMinNormalDotReferenceUp >= MinNormalDot &&
-                                FiniteFloat(report.GroundCenterClearanceMeters) &&
-                                Mathf.Abs(report.GroundCenterClearanceMeters) <= MaxAbsClearanceMeters &&
-                                report.GroundClearanceSpreadMeters <= MaxSpreadMeters;
+            CurrentReading = FootGroundIdentityReading.Read(report.GroundProbeHitCount, report.GroundFootprintSameSurface,
+                _currentColliderId, report.GroundColliderHasAttachedRigidbody, report.GroundFootprintMinNormalDotReferenceUp,
+                report.GroundCenterClearanceMeters, report.GroundClearanceSpreadMeters);
+            _currentQualified = CurrentReading.Qualified;
 
             bool quietEligible = string.Equals(phase, "IDLE", StringComparison.OrdinalIgnoreCase) &&
                                  footVelocityWorld.magnitude <= QuietSpeedMax;
@@ -237,6 +235,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
 
         private void Invalidate(string reason, FootAnkleFoundationReport report)
         {
+            CurrentReading = default;
             _finite = false;
             _invalidReason = reason;
             if (_observeTraceEnabled)

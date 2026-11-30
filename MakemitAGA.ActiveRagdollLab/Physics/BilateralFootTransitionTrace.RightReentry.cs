@@ -31,6 +31,27 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             return float.IsFinite(raw) && float.IsFinite(goal);
         }
 
+        private static bool HasRightEntryMinima(in Tick t) => t.RightReference==Reference.Entry &&
+            float.IsFinite(t.RightEntryMin) && float.IsFinite(t.SourceMin) && float.IsFinite(t.ControlMin);
+
+        internal static float MeasuredRightMinimum(in Tick t) => HasRightEntryMinima(t) ? t.RightEntryMin : t.BoxMin;
+
+        internal static Reference ReadRightMinima(in Tick t,out float raw,out float goal,out float actual)
+        {
+            actual=t.BoxMin;
+            if (HasRightEntryMinima(t))
+            {
+                raw=t.SourceMin; goal=t.ControlMin; actual=t.RightEntryMin;
+                return Reference.Entry;
+            }
+            var p=t.RightPose;
+            if (t.RightReference==Reference.SelectedPlane &&
+                TryRightMinima(t.Target,p.Source,t.Lower,p.Control,p.Center,p.Half,p.PlaneTop,out raw,out goal))
+                return Reference.SelectedPlane;
+            raw=goal=float.NaN;
+            return Reference.Unavailable;
+        }
+
         private sealed class RightReentry
         {
             // Always retain the opening, actual first decision and resolution even for a long wait.
@@ -41,6 +62,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             {
                 internal int Local, Shared, Source, Held, PeerLocal, Hits, ProbeId;
                 internal float Time, Age, Raw, Goal, Actual, Gap, GapY, LowerMinusSourceY, Tangent, Normal, Clearance;
+                internal FootGroundIdentityReading Reading;
+                internal int Floor;
+                internal bool EntryObserved, HeldIdentity, LegacyReady;
                 internal Reference Ref;
                 internal Phase Gait, PeerGait;
                 internal bool Fresh, Strong, Identity, Same, Inside, Form, Pre, PeerForm, PeerPre, PriorHit, PeerPriorHit;
@@ -49,17 +73,10 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     var t = v.Foot;
                     Local = t.Local; Shared = t.Step.Sequence; Source = t.Source.Clock.Sequence; Time = t.Step.FixedTime;
                     Fresh = t.Fresh; Held = t.Held; Age = t.Age;
-                    Ref = t.RightReference;
-                    Raw = t.SourceMin; Goal = t.ControlMin;
-                    if (Ref == Reference.SelectedPlane)
-                    {
-                        var pose = t.RightPose;
-                        if (!TryRightMinima(t.Target, pose.Source, t.Lower, pose.Control, pose.Center, pose.Half,
-                            pose.PlaneTop, out Raw, out Goal)) Ref = Reference.Unavailable;
-                    }
-                    else if (!float.IsFinite(Raw) || !float.IsFinite(Goal) || !float.IsFinite(t.RightEntryMin))
-                        Ref = Reference.Unavailable;
-                    Actual = Ref == Reference.Entry ? t.RightEntryMin : t.BoxMin;
+                    Reading = t.RightIdentity; Floor = t.Floor;
+                    EntryObserved = t.Entry.Local == t.Local && t.Entry.Floor == t.Floor;
+                    HeldIdentity = t.Entry.IdentityHeld; LegacyReady = t.Entry.LegacyReady;
+                    Ref = ReadRightMinima(t,out Raw,out Goal,out Actual);
                     var gap = t.Foot - t.Lower;
                     Gap = gap.magnitude; GapY = gap.y; LowerMinusSourceY = t.Lower.y - t.Target.y;
                     Gait = t.Phase; Strong = t.Gait.Stance; Identity = t.QualifiedIdentity;
@@ -92,7 +109,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             }
             private readonly Row _before;
             private readonly Row[] _rows = new Row[RowLimit];
-            private Row _last;
+            private Row _last, _identityLossAfterFirst;
             private Depth _sourceDepth, _controlDepth, _actualDepth;
             private int _seen, _missingRefs, _peerFormal, _peerPre, _peerPriorHit, _firstStrong, _firstOffStance;
 
@@ -109,7 +126,13 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             }
             internal void Observe(in View point, bool throughFirst)
             {
-                if (!throughFirst || _firstOffStance != 0) return;
+                if (_firstOffStance != 0) return;
+                if (!throughFirst)
+                {
+                    if (_identityLossAfterFirst.Local == 0 && !point.Foot.QualifiedIdentity)
+                        _identityLossAfterFirst = new Row(point);
+                    return;
+                }
                 var r = new Row(point);
                 if (_seen < RowLimit) _rows[_seen] = r;
                 _last = r;
@@ -119,7 +142,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 if (r.PeerPre) _peerPre++;
                 if (r.PeerPriorHit) _peerPriorHit++;
                 if (_firstStrong == 0 && r.Gait == Phase.Stance && r.Strong) _firstStrong = r.Local;
-                if (_firstOffStance == 0 && r.Gait != Phase.Stance) _firstOffStance = r.Local;
+                if (r.Gait != Phase.Stance) _firstOffStance = r.Local;
                 ObserveDepth(r);
             }
 
@@ -152,6 +175,8 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 int kept = Math.Min(_seen, RowLimit);
                 for (int i = 0; i < kept; i++) Write(b, _rows[i], t.Local, t.Step.FixedTime, i == 0 ? "Release" : "Step");
                 if (_seen > RowLimit) Write(b, _last, t.Local, t.Step.FixedTime, "LastThroughFirst");
+                if (_identityLossAfterFirst.Local != 0 && _identityLossAfterFirst.Local != w.Resolved.Foot.Local)
+                    Write(b, _identityLossAfterFirst, t.Local, t.Step.FixedTime, "FirstIdentityLossAfterDecision");
                 if (w.Resolved.Foot.Local != 0 && w.Resolved.Foot.Local != _last.Local)
                     Write(b, new Row(w.Resolved), t.Local, t.Step.FixedTime, "Resolution");
             }
@@ -177,6 +202,10 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                     .Append("/formal-pre-previousHit=").Append(Bit(r.Form)).Append('|').Append(Bit(r.Pre)).Append('|').Append(Bit(r.PriorHit))
                     .Append("/peerLocal-gait-formal-pre-previousHit=").Append(r.PeerLocal).Append('|').Append(r.PeerGait).Append('|')
                     .Append(Bit(r.PeerForm)).Append('|').Append(Bit(r.PeerPre)).Append('|').Append(Bit(r.PeerPriorHit));
+                r.Reading.Append(b, r.Floor);
+                b.Append("/nativeEntry-held-legacy=").Append(Bit(r.EntryObserved)).Append('|')
+                    .Append(r.EntryObserved ? Bit(r.HeldIdentity).ToString() : "NA").Append('|')
+                    .Append(r.EntryObserved ? Bit(r.LegacyReady).ToString() : "NA");
             }
         }
     }

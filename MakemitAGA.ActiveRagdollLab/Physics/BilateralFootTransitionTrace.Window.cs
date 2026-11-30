@@ -163,7 +163,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private static string F(float x) => x.ToString("0.#####", CultureInfo.InvariantCulture);
         private static string V(Vector3 v) => F(v.x)+","+F(v.y)+","+F(v.z);
         private static string Bit(bool b) => b ? "1" : "0";
-        internal string Summary()
+        internal string Summary(RightFormalLoadAudit formal = null)
         {
             var b = new StringBuilder("\nFOOT_TRANSITION_V041680/pairs-cuts-rejected-missing-faults-sealedPartial=")
                 .Append(_pairs).Append('|').Append(_cuts).Append('|').Append(_rejected).Append('|').Append(_missingFoot)
@@ -181,6 +181,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
                 b.Append("/pairedLift-worldTanOnly-relNoSwing-relStance-nearQuiet=");
                 for (int k=0;k<5;k++) b.Append(k==0 ? "" : "|").Append(_lift[side,k]);
             }
+            _rightSupport.Append(b,formal);
             int capturedReentries = 0;
             foreach (var w in _windows) if (w.Reentry != null) capturedReentries++;
             b.Append("\nRIGHT_STANCE_REENTRY_COUNTS_V041830/eligible-recorded-omitted=").Append(_reentrySeen).Append('|')

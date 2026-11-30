@@ -9,6 +9,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
     internal readonly struct FootGaitEvidence
     {
         [Flags] internal enum Trigger { None = 0, NoHit = 1, Clearance = 2, Normal = 4, Tangential = 8 }
+        internal const float PhaseConfirmSeconds = .050f;
         internal const float StanceHeight = .030f, SwingHeight = .055f;
         internal const float StanceTangent = .35f, SwingTangent = .65f, StanceNormal = .22f, SwingNormal = .30f;
         internal readonly int Hits, Surface;
@@ -26,6 +27,9 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             Swing = (hits == 0 ? Trigger.NoHit : 0) | (clearance >= SwingHeight ? Trigger.Clearance : 0) |
                     (abs >= SwingNormal ? Trigger.Normal : 0) | (tangent >= SwingTangent ? Trigger.Tangential : 0);
         }
+
+        internal FootGaitEvidence WithClearance(float clearance) =>
+            new FootGaitEvidence(Hits, Same, Surface, clearance, Normal, SignedNormal, Tangent);
 
         internal FootGaitEvidence WithVelocity(Vector3 velocity)
         {
@@ -57,6 +61,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             internal SourceStepContext Clock;
             internal int Root, Continuity;
             internal RenderPose Visual;
+            internal RightSupportInterval.SourceBox AnimationBox;
             internal Vector3 Position, Translation, Turn, Relative, World;
             internal bool Valid;
         }
@@ -79,9 +84,14 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
         private readonly Sample[] _history = new Sample[RenderCapacity];
         internal bool TryRender(in Sample end, int sequence, out Sample sample)
         {
+            return TrySource(end,sequence,out sample) && sample.Visual.Valid;
+        }
+        // Source-only measurements remain usable when the optional rendered proxy pose is unavailable.
+        internal bool TrySource(in Sample end, int sequence, out Sample sample)
+        {
             sample = sequence > 0 ? _history[sequence%RenderCapacity] : default;
-            return end.Valid && end.Clock.Valid && end.Continuity == _continuity && sample.Valid && sample.Visual.Valid && sample.Clock.Epoch == end.Clock.Epoch && sample.Clock.Sequence == sequence &&
-                sample.Root == end.Root && sample.Continuity == end.Continuity;
+            return end.Valid && end.Clock.Valid && end.Continuity == _continuity && sample.Valid && sample.Clock.Epoch == end.Clock.Epoch &&
+                sample.Clock.Sequence == sequence && sample.Root == end.Root && sample.Continuity == end.Continuity;
         }
 
         // On an exactly level face take its center. On a tilted box take the lowest
@@ -104,7 +114,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             ConsumeBrake();
         }
 
-        internal void Observe(SourceStepContext clock, int root, Vector3 p, Quaternion r, Vector3 foot, RenderPose visual = default)
+        internal void Observe(SourceStepContext clock, int root, Vector3 p, Quaternion r, Vector3 foot, RenderPose visual = default, RightSupportInterval.SourceBox animationBox = default)
         {
             var old = Current;
             if (!clock.Valid || root == 0 || !HipPointPairMobility.V(p) || !RightFootTorqueForecast.ValidRotation(r) ||
@@ -114,7 +124,7 @@ namespace MakemitAGA.ActiveRagdollLab.Physics
             }
             // Preview or another read of the same Render packet must not move the derivative.
             if (clock.Matches(old.Clock) && root == old.Root) return;
-            var next = new Sample { Clock = clock, Root = root, Position = foot, Visual = visual };
+            var next = new Sample { Clock = clock, Root = root, Position = foot, Visual = visual, AnimationBox = animationBox };
             float dt = clock.Time - old.Clock.Time;
             if (old.Root == root && old.Clock.Epoch == clock.Epoch && old.Clock.Sequence + 1 == clock.Sequence &&
                 dt > .0001f && dt < .25f)

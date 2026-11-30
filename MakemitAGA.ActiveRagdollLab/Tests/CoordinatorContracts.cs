@@ -6,10 +6,15 @@ using MakemitAGA.ActiveRagdollLab.Runtime;
 
 namespace ARL.Contracts
 {
-    internal static class CoordinatorContracts
+    internal static partial class CoordinatorContracts
     {
         internal static void Run()
         {
+            Check.Run("208 real coordinator keeps first external notice, deferred output and manual restart receipts distinct", StopCostBoundary);
+            StopTimingContracts.Run();
+            RightCallbackContracts.Run();
+            RightReturnContracts.Run();
+            StopOutputContracts();
             Check.Run("output faults cannot stop healthy runs or strand completed sessions", OutputFaults);
             Check.Run("pelvis readiness, capture order and idempotence", PelvisLifecycle);
             Check.Run("formal landing timing begins only at STARTED and seals on automatic stop", LandingTimingLifecycle);
@@ -19,6 +24,28 @@ namespace ARL.Contracts
             Check.Run("pelvis final result preserves physical cause through cleanup", PelvisFirstCause);
             Check.Run("ankle completed/rejected evidence and idempotence", AnkleLifecycle);
             Check.Run("ankle fault finalization and clock", AnkleFaults);
+        }
+
+        private static void StopCostBoundary()
+        {
+            var port=new PelvisPort {ReadyValue=true, Deferred=new DeferredStopOutput()};
+            var run=new PelvisTestCoordinator(port);
+            run.Start("b");run.Session.RecordAutomaticStop("LEFT","ANKLE_TRANSLATION_TETHER_OVER_30MM");
+            long? stamp=run.Session.FirstNoticeStamp;
+            run.Session.RecordFirstNoticeLogger(stamp,100,true);
+            run.Session.RecordFirstNoticeLogger(stamp,200,false);
+            run.Stop("AUTO_SCOPE_LOST");
+            Check.That(run.Session.Phase==RunPhase.Completed && run.Session.CompletedSnapshot.Contains("ANKLE_TRANSLATION_TETHER_OVER_30MM")
+                && port.CostLine==null && port.Deferred.Pending,"native first cause, completed rollback, deferred logger outstanding");
+            run.Start("b");run.Stop("USER_STOP");
+            Check.That(port.CostLine.Contains("/run=2/automatic=False/firstNoticeToStopMs=NA") && !run.Session.FirstNoticeStamp.HasValue,
+                "manual receipt distinct, prior first cause cleared");
+            run.Session.RecordFirstNoticeLogger(stamp,300,false);
+            Check.That(!run.Session.FirstNoticeLoggerTicks.HasValue,"delayed old warning cannot join a new run");
+            port.Deferred.Flush(port.Log);
+            Check.That(port.CostLine.Contains("/run=1/automatic=True/firstNoticeToStopMs=") &&
+                !port.CostLine.Contains("firstNoticeToStopMs=NA") && port.CostLine.Contains("/logger=Returned/") && port.CostLine.Contains("/firstWarning=Returned/"),
+                "postponed receipt reports the original run once");
         }
 
         private static void OutputFaults()
@@ -61,18 +88,50 @@ namespace ARL.Contracts
             Check.That(!timing.Running && session.Session.Pending, "pending geometry excluded");
             port.ReadyValue = true;
             session.OnFixed(RuntimeContracts.Step(1));
-            Check.That(timing.Running && timing.Compact && timing.History && !timing.EarlyProbe && port.LastStatus.Contains("landingObservation=COMPACT | eventHistory=True"), "actual resolved arm readback");
-            Check.That(port.LastStatus.Contains("rightPrecontactNativeFirstMm=35") && port.LastStatus.Contains("pelvisRisePulse=ONE_UNLOADED_SOLVE"), "B starts on the 35 mm right selector");
+            Check.That(timing.Running && timing.Compact && timing.History && port.LastStatus.Contains("landingObservation=COMPACT | eventHistory=True"), "actual resolved arm readback");
+            Check.That(port.LastStatus.Contains("rightZeroCrossing=Apply") && port.LastStatus.Contains("rightDwellShares=EARLY6_DIRECT5 | rightFloorDwell=READ_ONLY | rightFreeCrossing=READ_ONLY | rightShinLanding=READ_ONLY") && port.LastStatus.Contains("rightLandingSpeed=READ_ONLY") && port.LastStatus.Contains("rightApproachAnkle=APPLY_ONE_SOLVE | leftTurnWeight=HALF_UP_TO_SIX") && port.LastStatus.Contains("leftCarryReturn=READ_ONLY") && port.LastStatus.Contains("leftLeadSequence=READ_ONLY") && port.LastStatus.Contains("rightApproachDivergence=READ_ONLY") && port.LastStatus.Contains("rightProjectedReturn=READ_ONLY") && port.LastStatus.Contains("rightReturnRecheck=READ_ONLY") && port.LastStatus.Contains("rightReturnHandoff=READ_ONLY") && port.LastStatus.Contains("rightReturnBudget=READ_ONLY") && port.LastStatus.Contains("rightCallback=READ_ONLY") && port.LastStatus.Contains("leftLeadCohort=READ_ONLY") && port.LastStatus.Contains("rightSwingDescent=READ_ONLY") && port.LastStatus.Contains("rightLandingPhase=READ_ONLY") && port.LastStatus.Contains("rightShallowExit=Observe") && port.LastStatus.Contains("rightFirstReady=Apply | rightPostFirstBand=Apply") && port.LastStatus.Contains("rightShoeH2Continuation=Apply") && port.LastStatus.Contains("rightPreLatch=READ_ONLY") && port.LastStatus.Contains("rightLandingCoordination=READ_ONLY") && port.LastStatus.Contains("leftTurnLoadPrefix=READ_ONLY") && port.LastStatus.Contains("rightBeforeFirst=Apply | rightBeforeFirstMaxDropMm=0.90 | rightBeforeFirstRecheck=Apply") && port.LastStatus.Contains("rightPrecontactNativeFirstMm=25") && port.LastStatus.Contains("leftReleaseContact=Retain") && port.LastStatus.Contains("leftHandoffAudit=PER_SOLVE") && port.LastStatus.Contains("leftHandoffHeight=PHYSICAL_Y") && port.LastStatus.Contains("leftHandoffBrake=PHYSICAL_Y") && port.LastStatus.Contains("leftHandoffRadial=PHYSICAL_XYZ") && port.LastStatus.Contains("rightFormalLoad=PER_SOLVE") && port.LastStatus.Contains("rightNearGround=SAME_STATE") && port.LastStatus.Contains("rightHighClearance=FIRST_AFTER_THREE") && port.LastStatus.Contains("leftSupportRise=PER_SOLVE") && port.LastStatus.Contains("leftLoadedBrake=Apply | leftKneeUpwardLimit=Apply | leftKneeReserve=Apply") && port.LastStatus.Contains("pelvisRisePulse=ONE_UNLOADED_SOLVE"), "B retains the eligible left pair with the 25 mm right baseline");
             using (timing.Measure(LandingObservationTiming.Stage.FixedLoop)) { }
             session.OnFixed(RuntimeContracts.Step(3));
             Check.That(!timing.Running && !timing.Compact && port.Restores == 1 &&
                 session.Session.CompletedSnapshot.Contains("LANDING_COST_V041430/mode=COMPACT") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_FORMAL_LOAD_SUMMARY_V041920/windows-dropped-invalidSteps-readFaults=0|0|0|0") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_NEAR_GROUND_SUMMARY_V041930") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_FIRST_READY_SUMMARY_V041950/arm=Apply") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_HIGH_CLEARANCE_SUMMARY_V041940") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_SUPPORT_RISE_SUMMARY_V041940") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_SHOE_BEFORE_FIRST_SUMMARY_V041980/arm=Apply/capMm=0.90") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_BEFORE_FIRST_SUMMARY_V041970/steady-selected-twoPRE=0|0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LOADED_REFERENCE_SUMMARY_V042020/pairs=0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LOADED_BRAKE_SUMMARY_V042030/mode=Apply/firstWarnings=0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_KNEE_UPWARD_LIMIT_SUMMARY_V042040/mode=Apply/observed-applied=0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LEAD_COHORT_V042080/movingPositiveRuns-fiveSolved=0|0") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_SWING_DESCENT_SUMMARY_V042070/windows-dropped=0|0") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_LANDING_PHASE_SUMMARY_V042060/windows-dropped=0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_KNEE_RESERVE_SUMMARY_V042050/mode=Apply/observed-applied-rejected-ownerUnavailable=0|0|0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LOADED_ROLL_SUMMARY_V042010/pairs-origins=0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LOADED_SUMMARY_V041960/scheduled-resolved-missing=0|0|0") &&
                 session.Session.CompletedSnapshot.Contains("stage=FixedLoop/calls-totalMs-meanMs-maxMs=1|"), "automatic stop freezes the right trace");
             session.Start("a");
-            Check.That(timing.Running && timing.Compact && timing.History && !timing.EarlyProbe, "A and B restart the same event history without retired comparison work");
-            Check.That(port.LastStatus.Contains("rightPrecontactNativeFirstMm=25") && port.LastStatus.Contains("pelvisRisePulse=ONE_UNLOADED_SOLVE"), "A starts on 181 B physical settings");
+            Check.That(timing.Running && timing.Compact && timing.History, "A and B restart the same event history without retired comparison work");
+            Check.That(port.LastStatus.Contains("rightZeroCrossing=Observe") && port.LastStatus.Contains("rightDwellShares=EARLY6_DIRECT5 | rightFloorDwell=READ_ONLY | rightFreeCrossing=READ_ONLY | rightShinLanding=READ_ONLY") && port.LastStatus.Contains("rightLandingSpeed=READ_ONLY") && port.LastStatus.Contains("rightApproachAnkle=APPLY_ONE_SOLVE | leftTurnWeight=HALF_UP_TO_SIX") && port.LastStatus.Contains("leftCarryReturn=READ_ONLY") && port.LastStatus.Contains("leftLeadSequence=READ_ONLY") && port.LastStatus.Contains("rightApproachDivergence=READ_ONLY") && port.LastStatus.Contains("rightProjectedReturn=READ_ONLY") && port.LastStatus.Contains("rightReturnRecheck=READ_ONLY") && port.LastStatus.Contains("rightReturnHandoff=READ_ONLY") && port.LastStatus.Contains("rightReturnBudget=READ_ONLY") && port.LastStatus.Contains("rightCallback=READ_ONLY") && port.LastStatus.Contains("leftLeadCohort=READ_ONLY") && port.LastStatus.Contains("rightSwingDescent=READ_ONLY") && port.LastStatus.Contains("rightLandingPhase=READ_ONLY") && port.LastStatus.Contains("rightShallowExit=Observe") && port.LastStatus.Contains("rightFirstReady=Apply | rightPostFirstBand=Apply") && port.LastStatus.Contains("rightShoeH2Continuation=Apply") && port.LastStatus.Contains("rightPreLatch=READ_ONLY") && port.LastStatus.Contains("rightLandingCoordination=READ_ONLY") && port.LastStatus.Contains("leftTurnLoadPrefix=READ_ONLY") && port.LastStatus.Contains("rightBeforeFirst=Apply | rightBeforeFirstMaxDropMm=0.90 | rightBeforeFirstRecheck=Apply") && port.LastStatus.Contains("rightPrecontactNativeFirstMm=25") && port.LastStatus.Contains("leftReleaseContact=Retain") && port.LastStatus.Contains("leftHandoffAudit=PER_SOLVE") && port.LastStatus.Contains("leftHandoffHeight=PHYSICAL_Y") && port.LastStatus.Contains("leftHandoffBrake=PHYSICAL_Y") && port.LastStatus.Contains("leftHandoffRadial=PHYSICAL_XYZ") && port.LastStatus.Contains("rightFormalLoad=PER_SOLVE") && port.LastStatus.Contains("rightNearGround=SAME_STATE") && port.LastStatus.Contains("rightHighClearance=FIRST_AFTER_THREE") && port.LastStatus.Contains("leftSupportRise=PER_SOLVE") && port.LastStatus.Contains("leftLoadedBrake=Apply | leftKneeUpwardLimit=Apply | leftKneeReserve=Apply") && port.LastStatus.Contains("pelvisRisePulse=ONE_UNLOADED_SOLVE"), "A retains left releases on the same 25 mm right baseline");
             session.Stop("USER_STOP");
-            Check.That(session.Session.CompletedSnapshot.Contains("LANDING_COST_V041430/mode=COMPACT/eventHistory=True/earlyLandingProbe=False") &&
+            Check.That(session.Session.CompletedSnapshot.Contains("LANDING_COST_V041430/mode=COMPACT/eventHistory=True/leftReleaseProbe=True") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_FORMAL_LOAD_SUMMARY_V041920") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_NEAR_GROUND_SUMMARY_V041930") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_FIRST_READY_SUMMARY_V041950/arm=Apply") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_HIGH_CLEARANCE_SUMMARY_V041940") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_SUPPORT_RISE_SUMMARY_V041940") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_SHOE_BEFORE_FIRST_SUMMARY_V041980/arm=Apply/capMm=0.90") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_BEFORE_FIRST_SUMMARY_V041970/steady-selected-twoPRE=0|0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LOADED_REFERENCE_SUMMARY_V042020/pairs=0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LOADED_BRAKE_SUMMARY_V042030/mode=Apply/firstWarnings=0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_KNEE_UPWARD_LIMIT_SUMMARY_V042040/mode=Apply/observed-applied=0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LEAD_COHORT_V042080/movingPositiveRuns-fiveSolved=0|0") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_SWING_DESCENT_SUMMARY_V042070/windows-dropped=0|0") &&
+                session.Session.CompletedSnapshot.Contains("RIGHT_LANDING_PHASE_SUMMARY_V042060/windows-dropped=0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_KNEE_RESERVE_SUMMARY_V042050/mode=Apply/observed-applied-rejected-ownerUnavailable=0|0|0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LOADED_ROLL_SUMMARY_V042010/pairs-origins=0|0") &&
+                session.Session.CompletedSnapshot.Contains("LEFT_LOADED_SUMMARY_V041960/scheduled-resolved-missing=0|0|0") &&
                 session.Session.CompletedSnapshot.Contains("stage=FixedLoop/calls-totalMs-meanMs-maxMs=0|") && port.Restores == 2,
                 "user stop publishes an independent run");
         }
@@ -242,17 +301,35 @@ namespace ARL.Contracts
             public bool Tracing { get; private set; }
             public string ReadinessSummary() => "ready=" + Ready;
             public void BeginTrace() { Tracing = true; TraceStarts++; }
-            public string QuiesceAndCapture(bool started, string header, StringBuilder cleanup)
-            { Calls.Add("capture"); Tracing = false; if (CaptureFails) throw new InvalidOperationException("capture"); return header; }
+            public string QuiesceAndCapture(bool started, string header, StringBuilder cleanup, PelvisStopTiming timing)
+            { Calls.Add("capture"); Tracing = false; if (CaptureFails) throw new InvalidOperationException("capture"); return CaptureBody==null ? header : "resultScope=COMPLETED_RUN | "+header+"\n"+CaptureBody; }
             public bool Restore(StringBuilder cleanup)
             { Calls.Add("restore"); Restores++; if (RestoreFails) throw new InvalidOperationException("restore"); return true; }
             public string LiveDetails() => "live";
             public string Notice() { if (NoticeFails) throw new IOException("notice"); return "notice"; }
             public void BeginNoticeSession(string stopCommand) { }
             public void AutomaticStop(string reason) { Calls.Add("notice"); AutomaticNotices++; }
-            public void Emit(string text, bool warning, bool deferred) { if (EmitFails) throw new IOException("logger"); }
+            public void Emit(string text, bool warning, bool deferred, PelvisStopTiming timing=null)
+            {
+                if (deferred && Deferred!=null) { Deferred.Enqueue(text,timing); return; }
+                if (timing!=null) { DeferredStopOutput.Write(text,timing,Log); return; }
+                Log(text);
+            }
+            internal string CaptureBody, Bundle;
+            internal int Bundles, Writes;
+            internal string CostLine;
+            internal DeferredStopOutput Deferred;
+            internal void Log(string text)
+            {
+                if (EmitFails) throw new IOException("logger");
+                if (text.StartsWith(PelvisStopOutput.Prefix,StringComparison.Ordinal)) { Bundle=text; Bundles++; }
+                if (text.StartsWith("[ARL][STOP_COST_V042080]")) CostLine=text;
+            }
             public void ShowStatus(string text) { LastStatus = text; }
-            public void WriteReports() { if (WriteFails) throw new IOException("report"); }
+            public bool WriteReports(PelvisStopTiming timing,string expectedSnapshot)
+            { Writes++; if (WriteFails) throw new IOException("report"); ArchivedSnapshot=expectedSnapshot; return ArchiveOK && expectedSnapshot!=null; }
+            internal string ArchivedSnapshot;
+            internal bool ArchiveOK=true;
         }
 
         private sealed class AnklePort : IAnkleRunPort

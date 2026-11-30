@@ -10,6 +10,21 @@ namespace ARL.Contracts
             _assertions++;
             if (!condition) throw new InvalidOperationException(description);
         }
+        // Keep collections prompted by large, already constructed fixtures outside the measured interval.
+        // The allocation counter still charges every managed allocation made by the workload itself.
+        internal static long HotPathBytes(Action run)
+        {
+            bool reserved=GC.TryStartNoGCRegion(4*1024*1024);
+            if (!reserved) GC.Collect(GC.MaxGeneration,GCCollectionMode.Forced,blocking:true);
+            try
+            {
+                long start=GC.GetAllocatedBytesForCurrentThread();
+                run();
+                return GC.GetAllocatedBytesForCurrentThread()-start;
+            }
+            finally { if (reserved) GC.EndNoGCRegion(); }
+        }
+
         internal static void Near(float actual, float expected, float tolerance, string description) =>
             That(float.IsFinite(actual) && MathF.Abs(actual - expected) <= tolerance,
                 description + " (actual=" + actual + ", expected=" + expected + ")");
@@ -40,10 +55,44 @@ namespace ARL.Contracts
             RuntimeContracts.Run();
             RightFootPrecontactContracts.Run();
             LeftFootReleaseContracts.Run();
+            LeftReleaseContactContracts.Run();
+            LeftHandoffContracts.Run();
+            HandoffHeightContracts.Run();
+            HandoffActuationContracts.Run();
+            HandoffBrakeContracts.Run();
+            HandoffPhysicalBrakeContracts.Run();
+            HandoffRadialContracts.Run();
+            RightFormalLoadContracts.Run();
+            RightLandingPhaseContracts.Run();
+            RightSwingDescentContracts.Run();
+            RightNearGroundContracts.Run();
+            SupportObservation194Contracts.Run();
+            RightFirstReadyContracts.Run();
+            RightBeforeFirstContracts.Run();
+            LeftLoadedBrakeContracts.Run();
+            LeftTurnWeightContracts.Run();
+            MakemitAGA.ActiveRagdollLab.Physics.BilateralLegCoordinator.RunHipReleaseOrderContracts();
             LeftShinContracts.Run();
             LeftFootLeadContracts.Run();
             LeftLegPreparationContracts.Run();
             FootTransitionContracts.Run();
+            FootTransitionContracts.RunSupportIntervals();
+            FootTransitionContracts.RunReleaseHeight();
+            FootTransitionContracts.RunReleaseDescent();
+            FootTransitionContracts.RunReleaseQualification();
+            FootTransitionContracts.RunIssuedShoeSequence();
+            FootTransitionContracts.RunReleasePoseBudget();
+            FootTransitionContracts.RunPostPrecontact();
+            FootTransitionContracts.RunStrongApproach();
+            FootTransitionContracts.RunApproachAnkle();
+            FootTransitionContracts.RunLandingSpeed();
+            FootTransitionContracts.RunShinLanding();
+            FootTransitionContracts.RunFreeCrossing();
+            FootTransitionContracts.RunFloorDwell241();
+            FootTransitionContracts.RunFloorDwell242();
+            FootTransitionContracts.RunFallingPreparation();
+            FootTransitionContracts.RunRightChainHeight();
+            FootTransitionContracts.RunShoePoseLead();
             TurnHandoffContracts.Run();
             TurnLandingContracts.Run();
             LandingTractionContracts.Run();
@@ -54,6 +103,7 @@ namespace ARL.Contracts
             LandingTrackingContracts.Run();
             LandingPreviewContracts.Run();
             TurnHeightContracts.Run();
+            FootTransitionContracts.RunLandingCoordination();
             Maintenance170Contracts.Run();
             CoordinatorContracts.Run();
             FoundationContracts.Run();
@@ -78,6 +128,7 @@ namespace ARL.Contracts
             RightThighTrackingContracts.Run();
             RightFootTorqueContracts.Run();
             RightFootLandingContracts.Run();
+            RightLandingPreparationContracts.Run();
             RightAnkleSequenceContracts.Run();
             KneeLandingPreparationContracts.Run();
             ComFeedbackContracts.Run();

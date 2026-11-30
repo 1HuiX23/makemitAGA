@@ -4,11 +4,11 @@ using UnityEngine;
 
 namespace MakemitAGA.ActiveRagdollLab.Physics
 {
-    // Both arms retain the v181 B pelvis and hip policy. Only the right precontact first-sample ceiling varies.
+    // Both arms retain the v181 B pelvis and hip policy. Both keep the right 25 mm entry. Both retain a released left pair unloaded. Both use the v190 B height preparation and vertical brake. Both use the v191 B radial handoff and v200 B right-shoe recheck.
     internal sealed partial class PelvisDynamicReceiverIsolation
     {
-        internal const string DynamicHipArmA = "A_V041830_RIGHT_REENTRY_FIRST25";
-        internal const string DynamicHipArmB = "B_V041830_RIGHT_REENTRY_FIRST35";
+        internal const string DynamicHipArmA = "A_V042440_RIGHT_ZERO_CROSSING";
+        internal const string DynamicHipArmB = "B_V042440_RIGHT_ZERO_CROSSING";
         internal static bool UsesSupportBraking(string arm) => IsDynamicHipArm(arm);
         internal static bool UsesSupportNormalRecovery(string arm) => IsDynamicHipArm(arm);
         internal static bool UsesHipLandingPreparation(string arm) => false; // Both formal arms use the V142 A physical baseline.
